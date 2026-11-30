@@ -7,7 +7,11 @@ import {
 	type TAbstractFile,
 } from "obsidian";
 import BackgroundSlideshowPlugin from "../src/main";
-import { LAYER_VISIBLE_CLASS } from "../src/slideshow";
+import {
+	CONTAINER_PAUSED_CLASS,
+	IMAGE_ZOOM_CLASS,
+	LAYER_VISIBLE_CLASS,
+} from "../src/slideshow";
 import { loadImage } from "../src/image-loader";
 import { DEFAULT_SETTINGS, type ImageData } from "../src/settings";
 
@@ -1080,6 +1084,124 @@ describe("スライドの切り替え", () => {
 
 		expect(body.children).toHaveLength(0);
 		expect(bodyVars.has("--background-slideshow-blur")).toBe(false);
+	});
+});
+
+describe("görüntü efekti (slow zoom)", () => {
+	const DURATION_SECONDS = 10;
+	const FADE_SECONDS = 5;
+	let body: FakeElement;
+	let loads: Deferred[];
+
+	beforeEach(() => {
+		vi.useFakeTimers();
+		body = Object.assign(new FakeElement("body"), {
+			classList: { add: () => {}, remove: () => {} },
+			createDiv: () => new FakeElement("div"),
+		});
+		body.style = Object.assign(body.style, {
+			setProperty: () => {},
+			removeProperty: () => {},
+		});
+		stubDom(body);
+		vi.stubGlobal("window", globalThis);
+		vi.stubGlobal("getComputedStyle", () => ({
+			backgroundColor: "rgb(1, 2, 3)",
+		}));
+
+		loads = [];
+		vi.mocked(loadImage).mockReset();
+		vi.mocked(loadImage).mockImplementation(
+			(img, url) =>
+				new Promise<boolean>((resolve) => {
+					(img as unknown as FakeElement).src = url;
+					loads.push({ url, resolve });
+				}),
+		);
+	});
+
+	afterEach(() => {
+		vi.useRealTimers();
+		vi.unstubAllGlobals();
+	});
+
+	const start = async (data: Record<string, unknown>) => {
+		const plugin = createPlugin();
+		vi.spyOn(plugin, "loadData").mockResolvedValue({
+			duration: DURATION_SECONDS,
+			fadeTime: FADE_SECONDS,
+			useRandomImages: false,
+			images: [
+				{ path: "https://example.com/a.jpg", enabled: true },
+				{ path: "https://example.com/b.jpg", enabled: true },
+			],
+			...data,
+		});
+		await plugin.loadSettings();
+		plugin.startSlideshow();
+		return { plugin, container: body.children[0]! };
+	};
+
+	const imgOf = (container: FakeElement, layerIndex: number) =>
+		container.children[layerIndex]!.querySelector("img")!;
+
+	const tick = async () => {
+		vi.advanceTimersByTime(DURATION_SECONDS * 1000);
+		await Promise.resolve();
+	};
+	const settle = async (index: number, ok: boolean) => {
+		loads[index]!.resolve(ok);
+		await Promise.resolve();
+		await Promise.resolve();
+	};
+
+	it("varsayılan efekt \"none\": ne sınıf ne de süre değişkeni eklenir", async () => {
+		const { container } = await start({});
+
+		expect(imgOf(container, 0).hasClass(IMAGE_ZOOM_CLASS)).toBe(false);
+		expect(
+			container.style["--background-slideshow-zoom-duration"],
+		).toBeUndefined();
+	});
+
+	it("slow-zoom: ilk resme is-zooming eklenir, konteynere duration+fadeTime süresi yazılır", async () => {
+		const { container } = await start({ imageEffect: "slow-zoom" });
+
+		expect(imgOf(container, 0).hasClass(IMAGE_ZOOM_CLASS)).toBe(true);
+		expect(
+			container.style["--background-slideshow-zoom-duration"],
+		).toBe(`${DURATION_SECONDS + FADE_SECONDS}s`);
+	});
+
+	it("geçişte yeni resmin img'sine sınıf yeniden eklenir; eski resimde sınıf kalır (fade'de büzüşmez)", async () => {
+		const { container } = await start({ imageEffect: "slow-zoom" });
+
+		await tick();
+		await settle(0, true);
+
+		expect(imgOf(container, 1).hasClass(IMAGE_ZOOM_CLASS)).toBe(true);
+		expect(imgOf(container, 0).hasClass(IMAGE_ZOOM_CLASS)).toBe(true);
+	});
+
+	it("efekt kapalıyken geçişte de is-zooming eklenmez", async () => {
+		const { container } = await start({ imageEffect: "none" });
+
+		await tick();
+		await settle(0, true);
+
+		expect(imgOf(container, 1).hasClass(IMAGE_ZOOM_CLASS)).toBe(false);
+	});
+
+	it("一時停止中 konteynere is-paused eklenir, devamda kalkar", async () => {
+		const { plugin, container } = await start({
+			imageEffect: "slow-zoom",
+		});
+
+		plugin.togglePause();
+		expect(container.hasClass(CONTAINER_PAUSED_CLASS)).toBe(true);
+
+		plugin.togglePause();
+		expect(container.hasClass(CONTAINER_PAUSED_CLASS)).toBe(false);
 	});
 });
 

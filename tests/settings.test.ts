@@ -670,3 +670,59 @@ describe("画像効果の設定（Image effects）", () => {
 		expect(plugin.applyImageEffects).not.toHaveBeenCalled();
 	});
 });
+
+describe("görüntü efekti seçimi (imageEffect)", () => {
+	const findEffectItem = (tab: BackgroundSlideshowSettingTab) => {
+		const group = tab
+			.getSettingDefinitions()
+			.find(
+				(item) =>
+					"type" in item &&
+					item.type === "group" &&
+					item.heading === "Image effects",
+			);
+		if (!group || !("items" in group) || !group.items) {
+			throw new Error("Image effects グループが見つかりません");
+		}
+		return group.items.find((i) => "name" in i && i.name === "Image effect");
+	};
+
+	it("Image effects グループında None / Slow zoom ドロップダウンı var, varsayılan none", () => {
+		const { tab } = setup([{ type: "file", path: "a.png", enabled: true, theme: "both" }]);
+		const item = findEffectItem(tab);
+		if (!item || !("control" in item)) throw new Error("Image effect 設定項目 yok");
+		const control = item.control;
+		if (!control || control.type !== "dropdown") {
+			throw new Error("Image effect は dropdown ではありません");
+		}
+
+		expect(control.options).toEqual({
+			none: "None",
+			"slow-zoom": "Slow zoom",
+		});
+		expect(DEFAULT_SETTINGS.imageEffect).toBe("none");
+	});
+
+	it("değiştirince kaydeder veスライドショーを yeniden başlatır", async () => {
+		const { plugin, tab } = setup([{ type: "file", path: "a.png", enabled: true, theme: "both" }], {
+			enabled: true,
+		});
+
+		await tab.setControlValue("imageEffect", "slow-zoom");
+
+		expect(plugin.settings.imageEffect).toBe("slow-zoom");
+		expect(plugin.saveSettings).toHaveBeenCalledTimes(1);
+		expect(plugin.startSlideshow).toHaveBeenCalledTimes(1);
+	});
+
+	it("スライドショー無効ken değiştirilince sadece kaydeder", async () => {
+		const { plugin, tab } = setup([{ type: "file", path: "a.png", enabled: true, theme: "both" }], {
+			enabled: false,
+		});
+
+		await tab.setControlValue("imageEffect", "slow-zoom");
+
+		expect(plugin.saveSettings).toHaveBeenCalledTimes(1);
+		expect(plugin.startSlideshow).not.toHaveBeenCalled();
+	});
+});

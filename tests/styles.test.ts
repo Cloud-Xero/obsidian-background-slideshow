@@ -38,7 +38,7 @@ describe("styles.css", () => {
 		}
 	});
 
-	it("背景画像に CSS 変数のぼかし・明るさ・拡大率を適用する", () => {
+	it("背景画像に CSS 変数のぼかし・明るさを適用する", () => {
 		const image = rules.find(
 			(r) => r.selector === ".background-slideshow-image",
 		);
@@ -49,8 +49,48 @@ describe("styles.css", () => {
 		expect(image!.body).toMatch(
 			/brightness\(var\(--background-slideshow-brightness,\s*1\)\)/,
 		);
-		expect(image!.body).toMatch(
+	});
+
+	it("ぼかし端補正の拡大率 katman üzerinde; img'nin transform'u zoom animasyonuna ayrıldı", () => {
+		const layer = rules.find(
+			(r) => r.selector === ".background-slideshow-layer",
+		);
+		expect(layer).toBeTruthy();
+		expect(layer!.body).toMatch(
 			/transform:\s*scale\(var\(--background-slideshow-scale,\s*1\)\)/,
+		);
+		const image = rules.find(
+			(r) => r.selector === ".background-slideshow-image",
+		);
+		expect(image!.body).not.toContain("transform");
+	});
+
+	it("slow-zoom: keyframes, is-zooming animasyonu ve süre değişkeni vardır", () => {
+		expect(css).toContain("@keyframes background-slideshow-zoom");
+		expect(css).toMatch(/to\s*{\s*transform:\s*scale\(1\.08\)/);
+		const zooming = rules.find(
+			(r) => r.selector === ".background-slideshow-image.is-zooming",
+		);
+		expect(zooming).toBeTruthy();
+		expect(zooming!.body).toMatch(
+			/animation:\s*background-slideshow-zoom\s+var\(--background-slideshow-zoom-duration,\s*\d+s\)\s+linear\s+forwards/,
+		);
+	});
+
+	it("一時停止中 zoom animasyonu da durur (is-paused → animation-play-state)", () => {
+		const paused = rules.find(
+			(r) =>
+				r.selector ===
+				".background-slideshow-container.is-paused .background-slideshow-image.is-zooming",
+		);
+		expect(paused).toBeTruthy();
+		expect(paused!.body).toMatch(/animation-play-state:\s*paused/);
+	});
+
+	it("OS'ta hareket azaltma açıkken zoom uygulanmaz (prefers-reduced-motion)", () => {
+		expect(css).toContain("@media (prefers-reduced-motion: reduce)");
+		expect(css).toMatch(
+			/prefers-reduced-motion:\s*reduce\)\s*{\s*\.background-slideshow-image\.is-zooming\s*{\s*animation:\s*none/,
 		);
 	});
 });
