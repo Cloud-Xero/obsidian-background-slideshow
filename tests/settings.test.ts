@@ -457,6 +457,53 @@ describe("ランダム画像の設定（useRandomImages）", () => {
 	});
 });
 
+describe("シャッフルの設定（shuffleImages）", () => {
+	const findShuffleItem = (tab: BackgroundSlideshowSettingTab) =>
+		tab
+			.getSettingDefinitions()
+			.find((item) => "name" in item && item.name === "Shuffle images");
+
+	it("Shuffle images の設定項目があり、手動モードのときだけ表示する", () => {
+		const { plugin, tab } = setup(
+			[{ type: "file", path: "a.png", enabled: true }],
+			{ useRandomImages: false },
+		);
+		const item = findShuffleItem(tab);
+		if (!item || !("visible" in item) || typeof item.visible !== "function") {
+			throw new Error("Shuffle images の設定項目が見つかりません");
+		}
+
+		expect(item.visible()).toBe(true);
+		plugin.settings.useRandomImages = true;
+		expect(item.visible()).toBe(false);
+	});
+
+	it("切り替えると保存し、スライドショーを作り直す", async () => {
+		const { plugin, tab } = setup(
+			[{ type: "file", path: "a.png", enabled: true }],
+			{ enabled: true, useRandomImages: false },
+		);
+
+		await tab.setControlValue("shuffleImages", true);
+
+		expect(plugin.settings.shuffleImages).toBe(true);
+		expect(plugin.saveSettings).toHaveBeenCalledTimes(1);
+		expect(plugin.startSlideshow).toHaveBeenCalledTimes(1);
+	});
+
+	it("スライドショーが無効なら、保存だけして作り直さない", async () => {
+		const { plugin, tab } = setup(
+			[{ type: "file", path: "a.png", enabled: true }],
+			{ enabled: false, useRandomImages: false },
+		);
+
+		await tab.setControlValue("shuffleImages", true);
+
+		expect(plugin.saveSettings).toHaveBeenCalledTimes(1);
+		expect(plugin.startSlideshow).not.toHaveBeenCalled();
+	});
+});
+
 describe("画像効果の設定（Image effects）", () => {
 	const numberControlOf = (name: string) => {
 		const { tab } = setup([{ type: "file", path: "a.png", enabled: true }]);

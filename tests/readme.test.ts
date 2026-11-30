@@ -162,6 +162,34 @@ describe("README の Vault ファイル一覧の記述", () => {
 	});
 });
 
+describe("README の Commands とシャッフル設定", () => {
+	const commands = section("## Commands");
+	const settings = section("## Settings");
+
+	it("次へ・前へ・一時停止のコマンドが記載され、実装のコマンド名と一致する", () => {
+		expect(commands).toContain("**Next image**");
+		expect(commands).toContain("**Previous image**");
+		expect(commands).toContain("**Toggle pause**");
+		const src = read("src/main.ts");
+		expect(src).toContain('name: "Next image"');
+		expect(src).toContain('name: "Previous image"');
+		expect(src).toContain('name: "Toggle pause"');
+	});
+
+	it("コマンド ID が main.ts に登録されている", () => {
+		const src = read("src/main.ts");
+		for (const id of ["next-image", "previous-image", "toggle-pause"]) {
+			expect(src).toContain(`id: "${id}"`);
+		}
+	});
+
+	it("Settings 表に Shuffle images の行があり、既定値 Off が実装の既定値と一致する", () => {
+		expect(settings).toMatch(/\|\s*Shuffle images\s*\|[^|]*\|\s*Off\s*\|/);
+		expect(DEFAULT_SETTINGS.shuffleImages).toBe(false);
+		expect(read("src/settings.ts")).toContain('name: "Shuffle images"');
+	});
+});
+
 describe("README の Feedback セクションと issue テンプレート", () => {
 	const feedback = section("## Feedback");
 	const repo =

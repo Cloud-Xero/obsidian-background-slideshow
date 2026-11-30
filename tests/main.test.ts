@@ -1274,3 +1274,403 @@ describe("フォルダ内の変更追従", () => {
 		expect(start).not.toHaveBeenCalled();
 	});
 });
+
+describe("次へ・前へ・一時停止とシャッフル", () => {
+	const DURATION_SECONDS = 10;
+	let body: FakeElement;
+	let loads: Deferred[];
+
+	beforeEach(() => {
+		vi.useFakeTimers();
+		body = Object.assign(new FakeElement("body"), {
+			classList: { add: () => {}, remove: () => {} },
+			createDiv: () => new FakeElement("div"),
+		});
+		body.style = Object.assign(body.style, {
+			setProperty: () => {},
+			removeProperty: () => {},
+		});
+		stubDom(body);
+		vi.stubGlobal("window", globalThis);
+		vi.stubGlobal("getComputedStyle", () => ({
+			backgroundColor: "rgb(1, 2, 3)",
+		}));
+
+		loads = [];
+		vi.mocked(loadImage).mockReset();
+		vi.mocked(loadImage).mockImplementation(
+			(img, url) =>
+				new Promise<boolean>((resolve) => {
+					(img as unknown as FakeElement).src = url;
+					loads.push({ url, resolve });
+				}),
+		);
+	});
+
+	afterEach(() => {
+		vi.useRealTimers();
+		vi.unstubAllGlobals();
+	});
+
+	const start = async (data: Record<string, unknown>) => {
+		const plugin = createPlugin();
+		vi.spyOn(plugin, "loadData").mockResolvedValue({
+			duration: DURATION_SECONDS,
+			...data,
+		});
+		await plugin.loadSettings();
+		plugin.startSlideshow();
+		const container = body.children[0]!;
+		return { plugin, container };
+	};
+
+	const visible = (container: FakeElement) =>
+		container.children.map((layer) => layer.hasClass(LAYER_VISIBLE_CLASS));
+	const srcs = (container: FakeElement) =>
+		container.children.map((layer) => layer.querySelector("img")!.src);
+
+	const tick = async () => {
+		vi.advanceTimersByTime(DURATION_SECONDS * 1000);
+		await Promise.resolve();
+	};
+	const settle = async (index: number, ok: boolean) => {
+		loads[index]!.resolve(ok);
+		await Promise.resolve();
+		await Promise.resolve();
+	};
+
+	const urlImages = [
+		{ path: "https://example.com/a.jpg", enabled: true },
+		{ path: "https://example.com/b.jpg", enabled: true },
+		{ path: "https://example.com/c.jpg", enabled: true },
+	];
+
+	it("次へで次の画像へ進み、前へで直前の画像へ戻る", async () => {
+		const { plugin } = await start({
+			useRandomImages: false,
+			images: urlImages,
+		});
+
+		const next1 = plugin.nextImage();
+		expect(loads.map((l) => l.url)).toEqual(["https://example.com/b.jpg"]);
+		await settle(0, true);
+		await next1;
+
+		const next2 = plugin.nextImage();
+		expect(loads[1]!.url).toBe("https://example.com/c.jpg");
+		await settle(1, true);
+		await next2;
+
+		const prev = plugin.previousImage();
+		expect(loads[2]!.url).toBe("https://example.com/b.jpg");
+		await settle(2, true);
+		await prev;
+	});
+
+	it("先頭で前へを実行すると末尾へ戻り、末尾で次へを実行すると先頭に戻る", async () => {
+		const { plugin } = await start({
+			useRandomImages: false,
+			images: urlImages,
+		});
+
+		const prev = plugin.previousImage();
+		expect(loads[0]!.url).toBe("https://example.com/c.jpg");
+		await settle(0, true);
+		await prev;
+
+		const next = plugin.nextImage();
+		expect(loads[1]!.url).toBe("https://example.com/a.jpg");
+		await settle(1, true);
+		await next;
+	});
+
+	it("画像が1枚だけなら次へ・前へは何もしない", async () => {
+		const { plugin } = await start({
+			useRandomImages: false,
+			images: [{ path: "https://example.com/a.jpg", enabled: true }],
+		});
+
+		await plugin.nextImage();
+		await plugin.previousImage();
+
+		expect(loads).toHaveLength(0);
+	});
+
+	it("手動で切り替えると、切り替えが成功した時点から次の自動切り替えまでの時間を数え直す", async () => {
+		const { plugin } = await start({
+			useRandomImages: false,
+			images: urlImages,
+		});
+
+		vi.advanceTimersByTime(5_000);
+		const pending = plugin.nextImage();
+		await settle(0, true);
+		await pending;
+
+		// 数え直したので、切り替え成功から 10 秒たつまでは次を読み込まない
+		vi.advanceTimersByTime(DURATION_SECONDS * 1000 - 100);
+		expect(loads).toHaveLength(1);
+
+		vi.advanceTimersByTime(100);
+		expect(loads).toHaveLength(2);
+		expect(loads[1]!.url).toBe("https://example.com/c.jpg");
+	});
+
+	it("手動切り替えが失敗したときはタイマーを数え直さない", async () => {
+		const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+		const { plugin } = await start({
+			useRandomImages: false,
+			images: urlImages,
+		});
+
+		vi.advanceTimersByTime(5_000);
+		const pending = plugin.nextImage();
+		await settle(0, false);
+		await pending;
+
+		// 元の時刻（開始から 10 秒）で自動切り替えが起きる
+		vi.advanceTimersByTime(5_000);
+		expect(loads).toHaveLength(2);
+		expect(loads[1]!.url).toBe("https://example.com/b.jpg");
+		warn.mockRestore();
+	});
+
+	it("一時停止すると自動切り替えだけが止まり、再実行で再開する", async () => {
+		const { plugin } = await start({
+			useRandomImages: false,
+			images: urlImages,
+		});
+
+		plugin.togglePause();
+		await tick();
+		await tick();
+		expect(loads).toHaveLength(0);
+
+		plugin.togglePause();
+		await tick();
+		expect(loads).toHaveLength(1);
+		expect(loads[0]!.url).toBe("https://example.com/b.jpg");
+	});
+
+	it("一時停止中でも次へ・前へは切り替わるが、タイマーは再開しない", async () => {
+		const { plugin, container } = await start({
+			useRandomImages: false,
+			images: urlImages,
+		});
+
+		plugin.togglePause();
+		const pending = plugin.nextImage();
+		expect(loads[0]!.url).toBe("https://example.com/b.jpg");
+		await settle(0, true);
+		await pending;
+		expect(visible(container)).toEqual([false, true]);
+
+		// 手動切り替えしても一時停止は継続し、自動では進まない
+		vi.advanceTimersByTime(DURATION_SECONDS * 2000);
+		expect(loads).toHaveLength(1);
+	});
+
+	it("動いていないときは次へ・前へ・一時停止を実行しても何もしない", async () => {
+		const plugin = createPlugin();
+		vi.spyOn(plugin, "loadData").mockResolvedValue({
+			duration: DURATION_SECONDS,
+			useRandomImages: false,
+			images: urlImages,
+		});
+		await plugin.loadSettings();
+
+		await plugin.nextImage();
+		await plugin.previousImage();
+		plugin.togglePause();
+
+		expect(loads).toHaveLength(0);
+		expect(body.children).toHaveLength(0);
+	});
+
+	it("停止したあとは次へ・前へ・一時停止を実行しても何もしない", async () => {
+		const { plugin } = await start({
+			useRandomImages: false,
+			images: urlImages,
+		});
+		plugin.stopSlideshow();
+
+		await plugin.nextImage();
+		await plugin.previousImage();
+		plugin.togglePause();
+
+		expect(loads).toHaveLength(0);
+	});
+
+	it("シャッフル有効なら登録順とは異なり得る順で始まり、一周しても重複なく進む", async () => {
+		// Math.random() = 0 のとき Fisher-Yates で [b, c, a] になる
+		const random = vi.spyOn(Math, "random").mockReturnValue(0);
+		const { container } = await start({
+			useRandomImages: false,
+			shuffleImages: true,
+			images: urlImages,
+		});
+
+		expect(srcs(container)).toEqual(["https://example.com/b.jpg", ""]);
+
+		for (let i = 0; i < 3; i++) {
+			await tick();
+			await settle(i, true);
+		}
+
+		expect(loads.map((l) => l.url)).toEqual([
+			"https://example.com/c.jpg",
+			"https://example.com/a.jpg",
+			"https://example.com/b.jpg",
+		]);
+		random.mockRestore();
+	});
+
+	it("シャッフルが無効なら登録順のまま進む", async () => {
+		const random = vi.spyOn(Math, "random").mockReturnValue(0);
+		const { container } = await start({
+			useRandomImages: false,
+			shuffleImages: false,
+			images: urlImages,
+		});
+
+		expect(srcs(container)).toEqual(["https://example.com/a.jpg", ""]);
+		random.mockRestore();
+	});
+
+	it("ランダム画像モードでは表示した URL を履歴に覚え、前へで直前の画像へ戻れる", async () => {
+		// URL が一意になるよう、呼ぶたびに増える乱数を返す
+		let seed = 0;
+		const random = vi
+			.spyOn(Math, "random")
+			.mockImplementation(() => (seed++ % 1000) / 1000);
+		const { plugin } = await start({ useRandomImages: true });
+		const url = (n: number) =>
+			`https://picsum.photos/1920/1080?random=${n}`;
+
+		// 表示中は random=0。次へで random=1、さらに random=2 を履歴に足す
+		await tick();
+		expect(loads[0]!.url).toBe(url(1));
+		await settle(0, true);
+		const next1 = plugin.nextImage();
+		expect(loads[1]!.url).toBe(url(2));
+		await settle(1, true);
+		await next1;
+
+		// 前へで履歴を遡る
+		const prev1 = plugin.previousImage();
+		expect(loads[2]!.url).toBe(url(1));
+		await settle(2, true);
+		await prev1;
+		const prev2 = plugin.previousImage();
+		expect(loads[3]!.url).toBe(url(0));
+		await settle(3, true);
+		await prev2;
+
+		// 履歴の先頭ではこれ以上戻れない
+		await plugin.previousImage();
+		expect(loads).toHaveLength(4);
+
+		// 履歴の途中から次へを実行すると履歴内を進み、末尾では新しい URL を作る
+		const next2 = plugin.nextImage();
+		expect(loads[4]!.url).toBe(url(1));
+		await settle(4, true);
+		await next2;
+		const next3 = plugin.nextImage();
+		expect(loads[5]!.url).toBe(url(2));
+		await settle(5, true);
+		await next3;
+		const next4 = plugin.nextImage();
+		expect(loads[6]!.url).toBe(url(3));
+		await settle(6, true);
+		await next4;
+		random.mockRestore();
+	});
+
+	it("ランダム画像モードの履歴は最大100件で、古いものから捨てる", async () => {
+		let seed = 0;
+		const random = vi
+			.spyOn(Math, "random")
+			.mockImplementation(() => (seed++ % 1000) / 1000);
+		const { plugin } = await start({ useRandomImages: true });
+		const url = (n: number) =>
+			`https://picsum.photos/1920/1080?random=${n}`;
+
+		// 初期の1件に100件足して履歴は101件分 → 先頭の random=0 が捨てられる
+		for (let i = 0; i < 100; i++) {
+			const pending = plugin.nextImage();
+			await settle(i, true);
+			await pending;
+		}
+		expect(loads).toHaveLength(100);
+		expect(loads[99]!.url).toBe(url(100));
+
+		// 戻れるのは random=1 まで（99回分）
+		for (let i = 0; i < 99; i++) {
+			const pending = plugin.previousImage();
+			await settle(100 + i, true);
+			await pending;
+		}
+		expect(loads).toHaveLength(199);
+		expect(loads[198]!.url).toBe(url(1));
+
+		await plugin.previousImage();
+		expect(loads).toHaveLength(199);
+		random.mockRestore();
+	});
+});
+
+describe("コマンド登録", () => {
+	const loadPlugin = async () => {
+		const plugin = createPlugin();
+		vi.spyOn(plugin, "loadData").mockResolvedValue({
+			useRandomImages: false,
+			images: [],
+		});
+		const addCommand = vi.spyOn(plugin, "addCommand");
+		await plugin.onload();
+		const commands = new Map(
+			addCommand.mock.calls.map(
+				([command]) =>
+					[
+						(command as { id: string }).id,
+						command as { callback: () => void },
+					] as const,
+			),
+		);
+		return { plugin, commands };
+	};
+
+	it("next-image / previous-image / toggle-pause を登録する", async () => {
+		const { commands } = await loadPlugin();
+
+		expect([...commands.keys()]).toEqual(
+			expect.arrayContaining([
+				"toggle-slideshow",
+				"next-image",
+				"previous-image",
+				"toggle-pause",
+			]),
+		);
+	});
+
+	it("各コマンドがスライドショーの操作につながっている", async () => {
+		const { plugin, commands } = await loadPlugin();
+		const nextImage = vi
+			.spyOn(plugin, "nextImage")
+			.mockResolvedValue(undefined);
+		const previousImage = vi
+			.spyOn(plugin, "previousImage")
+			.mockResolvedValue(undefined);
+		const togglePause = vi
+			.spyOn(plugin, "togglePause")
+			.mockImplementation(() => {});
+
+		commands.get("next-image")!.callback();
+		commands.get("previous-image")!.callback();
+		commands.get("toggle-pause")!.callback();
+
+		expect(nextImage).toHaveBeenCalledTimes(1);
+		expect(previousImage).toHaveBeenCalledTimes(1);
+		expect(togglePause).toHaveBeenCalledTimes(1);
+	});
+});
