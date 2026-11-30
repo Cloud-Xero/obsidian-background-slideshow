@@ -29,11 +29,19 @@ export default class BackgroundSlideshowPlugin extends Plugin {
 
 		this.addSettingTab(new BackgroundSlideshowSettingTab(this.app, this));
 
-		// テーマや CSS が変わったとき、透過を適用している間だけ新しい色で作り直す
+		// テーマや CSS が変わったとき、透過を適用している間だけ新しい色で作り直す。
+		// 明/暗が切り替わったときは、手動モードのスライドショーを新しい対象一覧で作り直す
+		let wasDarkMode = this.app.isDarkMode();
 		this.registerEvent(
 			this.app.workspace.on("css-change", () => {
 				if (isTransparencyActive()) {
 					this.applyTransparency();
+				}
+				const isDark = this.app.isDarkMode();
+				if (isDark === wasDarkMode) return;
+				wasDarkMode = isDark;
+				if (this.settings.enabled && !this.settings.useRandomImages) {
+					this.startSlideshow();
 				}
 			}),
 		);
@@ -140,19 +148,26 @@ export default class BackgroundSlideshowPlugin extends Plugin {
 					type: "file",
 					path,
 					enabled: true,
+					theme: "both",
 				}),
 			);
 			await this.saveSettings();
 		}
 
-		// 既存設定のマイグレーション（type の無い項目 → type: "file"）
-		// 保存データには type が無い項目が残るため、ここでは部分的な型として扱う
+		// 既存設定のマイグレーション（type の無い項目 → type: "file"、theme の無い項目 → theme: "both"）
+		// 保存データには type・theme が無い項目が残るため、ここでは部分的な型として扱う
 		const loadedImages = this.settings.images as Partial<ImageData>[];
-		if (loadedImages.some((imageData) => imageData.type === undefined)) {
+		if (
+			loadedImages.some(
+				(imageData) =>
+					imageData.type === undefined || imageData.theme === undefined,
+			)
+		) {
 			this.settings.images = loadedImages.map((imageData) => ({
 				type: imageData.type ?? "file",
 				path: imageData.path ?? "",
 				enabled: imageData.enabled ?? true,
+				theme: imageData.theme ?? "both",
 			}));
 			await this.saveSettings();
 		}

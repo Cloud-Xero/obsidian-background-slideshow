@@ -16,6 +16,7 @@ export interface ImageData {
 	type: "file" | "folder";
 	path: string;
 	enabled: boolean;
+	theme: "both" | "light" | "dark";
 }
 
 export interface BackgroundSlideshowSettings {
@@ -47,16 +48,17 @@ export const DEFAULT_SETTINGS: BackgroundSlideshowSettings = {
 };
 
 // 選んだ項目のうち、まだ登録されていないパスだけを有効な画像として足す。足した件数を返す
+// 新しく足す項目のテーマは既定で「両方」（どちらのテーマでも表示する）
 export function appendNewImages(
 	images: ImageData[],
-	entries: Omit<ImageData, "enabled">[],
+	entries: Omit<ImageData, "enabled" | "theme">[],
 ): number {
 	const registered = new Set(images.map((image) => image.path));
 	let added = 0;
 	for (const { type, path } of entries) {
 		if (registered.has(path)) continue;
 		registered.add(path);
-		images.push({ type, path, enabled: true });
+		images.push({ type, path, enabled: true, theme: "both" });
 		added++;
 	}
 	return added;
@@ -389,6 +391,20 @@ export class BackgroundSlideshowSettingTab extends PluginSettingTab {
 								this.saveAndRestartDebounced.cancel();
 								await this.saveAndRestart();
 							}),
+					)
+					.addDropdown((dropdown) =>
+						dropdown
+							.addOption("both", "Both themes")
+							.addOption("light", "Light theme")
+							.addOption("dark", "Dark theme")
+							.setValue(imageData.theme)
+							.onChange(async (value) => {
+								const entry = this.plugin.settings.images[index];
+								if (entry) entry.theme = value as ImageData["theme"];
+								// 待ち中のパス変更があればまとめて反映し、二重に作り直さない
+								this.saveAndRestartDebounced.cancel();
+								await this.saveAndRestart();
+							}),
 					);
 			},
 		};
@@ -446,6 +462,7 @@ export class BackgroundSlideshowSettingTab extends PluginSettingTab {
 						type: "file",
 						path: "https://",
 						enabled: true,
+						theme: "both",
 					});
 					void this.saveImagesAndRefresh(false);
 				}),
