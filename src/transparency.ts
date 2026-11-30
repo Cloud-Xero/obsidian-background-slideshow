@@ -9,9 +9,10 @@ export const TRANSPARENCY_VARS = [
 
 export const TRANSPARENCY_ACTIVE_CLASS = "background-slideshow-active";
 
-// 透過を適用している間かどうか
-export function isTransparencyActive(): boolean {
-	return document.body.classList.contains(TRANSPARENCY_ACTIVE_CLASS);
+// 透過を適用している間かどうか。ポップアウトウィンドウがあるため、
+// 判定は必ず対象の document に対して行う
+export function isTransparencyActive(doc: Document): boolean {
+	return doc.body.classList.contains(TRANSPARENCY_ACTIVE_CLASS);
 }
 
 const FALLBACK_RGB = "30, 30, 30";
@@ -24,12 +25,16 @@ const PROBE_STYLES = {
 	backgroundColor: "var(--background-primary)",
 };
 
-function getBackgroundRgb(): string {
+function getBackgroundRgb(doc: Document): string {
 	// 一時要素の背景色に --background-primary を直接指定し、ブラウザに解決させた
-	// rgb() 値を取得する
-	const el = document.body.createDiv();
+	// rgb() 値を取得する。計算はその document を持つウィンドウにやらせ、
+	// defaultView が取れないときだけグローバルにフォールバックする
+	const el = doc.body.createDiv();
 	el.setCssStyles(PROBE_STYLES);
-	const color = getComputedStyle(el).backgroundColor;
+	const view = doc.defaultView;
+	const color = (
+		view ? view.getComputedStyle(el) : getComputedStyle(el)
+	).backgroundColor;
 	el.remove();
 
 	// ブラウザは常に "rgb(r, g, b)" または "rgba(r, g, b, a)" で返す
@@ -48,24 +53,29 @@ function getBackgroundRgb(): string {
 	return `${match[1]}, ${match[2]}, ${match[3]}`;
 }
 
-export function applyTransparency(settings: BackgroundSlideshowSettings): void {
-	const rgb = getBackgroundRgb();
+// 透過は document ごとに設定する。ポップアウトウィンドウには
+// それぞれの document の body に変数とクラスを付ける必要がある
+export function applyTransparency(
+	doc: Document,
+	settings: BackgroundSlideshowSettings,
+): void {
+	const rgb = getBackgroundRgb(doc);
 	const [paneVar, uiVar, tabVar] = TRANSPARENCY_VARS;
-	document.body.style.setProperty(
+	doc.body.style.setProperty(
 		paneVar,
 		`rgba(${rgb}, ${settings.paneOpacity})`,
 	);
-	document.body.style.setProperty(uiVar, `rgba(${rgb}, ${settings.uiOpacity})`);
-	document.body.style.setProperty(
+	doc.body.style.setProperty(uiVar, `rgba(${rgb}, ${settings.uiOpacity})`);
+	doc.body.style.setProperty(
 		tabVar,
 		`rgba(${rgb}, ${settings.tabOpacity})`,
 	);
-	document.body.classList.add(TRANSPARENCY_ACTIVE_CLASS);
+	doc.body.classList.add(TRANSPARENCY_ACTIVE_CLASS);
 }
 
-export function removeTransparency(): void {
-	document.body.classList.remove(TRANSPARENCY_ACTIVE_CLASS);
+export function removeTransparency(doc: Document): void {
+	doc.body.classList.remove(TRANSPARENCY_ACTIVE_CLASS);
 	for (const name of TRANSPARENCY_VARS) {
-		document.body.style.removeProperty(name);
+		doc.body.style.removeProperty(name);
 	}
 }
