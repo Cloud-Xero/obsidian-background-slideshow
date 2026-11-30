@@ -45,6 +45,14 @@ An [Obsidian](https://obsidian.md) plugin that displays background image slidesh
 
 - **Toggle background slideshow**: Enable or disable the slideshow
 
+## Feedback
+
+Found a bug or have an idea? Please open an issue on GitHub:
+
+- [Report a bug](https://github.com/Cloud-Xero/obsidian-background-slideshow/issues/new?template=bug_report.yml): include your Obsidian version, OS, theme, and other appearance plugins so the problem can be reproduced.
+- [Request a feature](https://github.com/Cloud-Xero/obsidian-background-slideshow/issues/new?template=feature_request.yml): describe the problem you want to solve and your idea.
+- [Open a blank issue](https://github.com/Cloud-Xero/obsidian-background-slideshow/issues/new): for anything else.
+
 ## Network use and privacy
 
 This plugin loads background images over the network in the following cases:
