@@ -24,6 +24,17 @@ export default class BackgroundSlideshowPlugin extends Plugin {
 		true,
 	);
 
+	// 可視性とフォーカスの変化をまとめて受け、見えているかどうかだけを
+	// スライドショーに伝える。「別のウィンドウの裏」は Web API で検出できないため、
+	// フォーカス喪失を非表示の近似として使う
+	private readonly updateVisibilityDebounced = debounce(
+		() => {
+			this.slideshow.setVisible(!document.hidden && document.hasFocus());
+		},
+		100,
+		true,
+	);
+
 	async onload() {
 		await this.loadSettings();
 
@@ -45,6 +56,17 @@ export default class BackgroundSlideshowPlugin extends Plugin {
 				}
 			}),
 		);
+
+		// 非表示の間（最小化・モバイルのバックグラウンド・フォーカス喪失）は
+		// 切り替えと画像読み込みを止める。読み込み時点で非表示なら開始も保留する
+		this.registerDomEvent(
+			document,
+			"visibilitychange",
+			this.updateVisibilityDebounced,
+		);
+		this.registerDomEvent(window, "blur", this.updateVisibilityDebounced);
+		this.registerDomEvent(window, "focus", this.updateVisibilityDebounced);
+		this.slideshow.setVisible(!document.hidden && document.hasFocus());
 
 		this.app.workspace.onLayoutReady(() => {
 			if (this.settings.enabled) {
@@ -89,6 +111,7 @@ export default class BackgroundSlideshowPlugin extends Plugin {
 
 	onunload() {
 		this.restartSlideshowDebounced.cancel();
+		this.updateVisibilityDebounced.cancel();
 		this.stopSlideshow();
 	}
 

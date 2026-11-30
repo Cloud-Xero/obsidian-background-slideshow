@@ -45,6 +45,11 @@ export class Slideshow {
 	private timer: number | null = null;
 	// 一時停止中は自動切り替えを止めるが、手動の次へ・前へは使える
 	private paused = false;
+	// 画面に表示されているか。非表示の間はタイマーと画像の切り替えを止め、
+	// 開始の要求は表示に戻るまで保留する
+	private visible = true;
+	// 非表示中に要求された開始。表示に戻ったときに実行する
+	private pendingStart = false;
 
 	// 設定オブジェクトは読み込み時に差し替わるため、毎回 getter から最新のものを取る
 	constructor(
@@ -131,6 +136,13 @@ export class Slideshow {
 	start(): void {
 		this.stop();
 
+		// 非表示の間は開始だけ覚えておき、コンテナも最初の画像読み込みも
+		// 表示に戻ってから行う
+		if (!this.visible) {
+			this.pendingStart = true;
+			return;
+		}
+
 		// 画像が0枚なら、空のコンテナを挿入せずに終える
 		const imageUrls = this.getImageUrls();
 		if (imageUrls.length === 0) return;
@@ -177,32 +189,50 @@ export class Slideshow {
 	}
 
 	// 手動で切り替えたときは、次の自動切り替えまでの時間を数え直す。
-	// 一時停止中は作り直さない
+	// 一時停止中や非表示の間は作り直さない
 	private resetTimer() {
-		if (this.paused) return;
+		if (this.paused || !this.visible) return;
 		this.stopTimer();
 		this.startTimer();
 	}
 
-	// 次の画像へ進む。動いていないときは何もしない
+	// 次の画像へ進む。動いていないときや非表示の間は何もしない
 	async nextImage(): Promise<void> {
-		if (!this.isRunning()) return;
+		if (!this.isRunning() || !this.visible) return;
 		if (await this.nextSlide()) this.resetTimer();
 	}
 
-	// 前の画像へ戻る。動いていないときは何もしない
+	// 前の画像へ戻る。動いていないときや非表示の間は何もしない
 	async previousImage(): Promise<void> {
-		if (!this.isRunning()) return;
+		if (!this.isRunning() || !this.visible) return;
 		if (await this.previousSlide()) this.resetTimer();
 	}
 
-	// 自動切り替えだけを止める・再開する。動いていないときは何もしない
+	// 自動切り替えだけを止める・再開する。動いていないときは何もしない。
+	// 非表示の間に再開してもタイマーは動かさず、表示に戻ってから再開する
 	togglePause(): void {
 		if (!this.isRunning()) return;
 		this.paused = !this.paused;
 		if (this.paused) {
 			this.stopTimer();
-		} else {
+		} else if (this.visible) {
+			this.startTimer();
+		}
+	}
+
+	// 画面が見えているかを伝える。非表示に変わったときはタイマーを止め、
+	// 表示に戻ったときは保留中の開始か実行中のタイマーを再開する。
+	// 手動で一時停止しているときはそのままにする
+	setVisible(visible: boolean): void {
+		if (this.visible === visible) return;
+		this.visible = visible;
+		if (!visible) {
+			this.stopTimer();
+			return;
+		}
+		if (this.pendingStart) {
+			this.start();
+		} else if (this.isRunning() && !this.paused && this.timer === null) {
 			this.startTimer();
 		}
 	}
@@ -301,6 +331,7 @@ export class Slideshow {
 		this.generation++;
 		this.isLoading = false;
 		this.paused = false;
+		this.pendingStart = false;
 		this.stopTimer();
 
 		if (this.backgroundContainer) {
