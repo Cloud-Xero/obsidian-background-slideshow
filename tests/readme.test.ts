@@ -168,15 +168,21 @@ describe("README の Feedback セクションと issue テンプレート", () =
 	});
 
 	it("各 issue form が name と body を持ち、期待するラベルが付く", () => {
-		const labelsOf = (path: string) =>
-			read(path).match(/^labels:\s*\[?"?([^\]"\n]+)"?\]?$/m)?.[1] ?? "";
+		// labels は flow 形式（["bug", "triage"]）とスカラ形式（bug）の両方があり得る
+		const labelsOf = (path: string): string[] => {
+			const m = read(path).match(/^labels:\s*(?:\[(.*)\]|(.*))$/m);
+			return (m?.[1] ?? m?.[2] ?? "")
+				.split(",")
+				.map((s) => s.trim().replace(/^["']+|["']+$/g, ""))
+				.filter((s) => s.length > 0);
+		};
 		const bug = ".github/ISSUE_TEMPLATE/bug_report.yml";
 		const feature = ".github/ISSUE_TEMPLATE/feature_request.yml";
 		for (const path of [bug, feature]) {
 			expect(read(path)).toMatch(/^name: /m);
 			expect(read(path)).toMatch(/^body:/m);
 		}
-		expect(labelsOf(bug)).toContain("bug");
-		expect(labelsOf(feature)).toContain("enhancement");
+		expect(labelsOf(bug)).toEqual(["bug"]);
+		expect(labelsOf(feature)).toEqual(["enhancement"]);
 	});
 });
