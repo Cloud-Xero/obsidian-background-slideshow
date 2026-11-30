@@ -16,6 +16,7 @@ An [Obsidian](https://obsidian.md) plugin that displays background image slidesh
 
 - Background image slideshow with configurable fade transitions
 - Supports local vault images, web URLs, and random photos from [Lorem Picsum](https://picsum.photos)
+- Different image sets for light and dark themes (per-entry theme selector)
 - Adjustable display duration and fade time
 - Per-pane transparency controls (pane, UI, tabs)
 - Drag & drop image reordering
@@ -28,6 +29,8 @@ An [Obsidian](https://obsidian.md) plugin that displays background image slidesh
 3. Choose a mode:
    - **Random images**: Automatically fetches photos from Lorem Picsum
    - **Manual**: Add local vault images or web URLs
+
+In manual mode, each image or folder entry has a theme dropdown: **Both themes** (the default), **Light theme**, or **Dark theme**. Only entries matching the current theme are shown, and the slideshow rebuilds automatically when the theme changes. In random image mode the image list is not used, so per-entry theme settings do not apply.
 
 ## Settings
 
@@ -70,7 +73,7 @@ Images from your vault are loaded locally and are never sent anywhere. The plugi
 
 ### Vault file list
 
-**Add image from vault** reads the list of all files in your vault when you open its dialog. The list is used only to show image files as choices. It is not saved or sent anywhere, and it is discarded when the dialog closes. The only things saved in the plugin settings are the paths of the entries you add, whether each entry is a file or a folder, and whether each entry is enabled.
+**Add image from vault** reads the list of all files in your vault when you open its dialog. The list is used only to show image files as choices. It is not saved or sent anywhere, and it is discarded when the dialog closes. The only things saved in the plugin settings are the paths of the entries you add, whether each entry is a file or a folder, whether each entry is enabled, and which theme each entry applies to.
 
 **Add folder from vault** reads the list of folders in your vault when you open its dialog. While a folder entry is enabled, the plugin reads the image files inside that folder and its subfolders, and watches for files being added, deleted, or renamed in it to refresh the slideshow. The vault root folder cannot be selected, and only the folders you add are read.
 
