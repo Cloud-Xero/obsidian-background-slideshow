@@ -310,14 +310,60 @@ describe("getImageUrls", () => {
 		await plugin.loadSettings();
 	};
 
-	it("ランダム画像が有効なときは、起動時に表示する1件分の Lorem Picsum の URL だけを返す", async () => {
+	it("ランダム画像が有効なときは、画面サイズと画素密度に合わせた Lorem Picsum の URL を1件だけ返す", async () => {
+		setScreen(1280, 720, 2);
 		const plugin = createPlugin();
 		await loadWith(plugin, { useRandomImages: true });
 
 		const urls = plugin.getImageUrls();
 
 		expect(urls).toHaveLength(1);
-		expect(urls[0]).toMatch(/^https:\/\/picsum\.photos\/1920\/1080\?random=\d+$/);
+		expect(urls[0]).toMatch(/^https:\/\/picsum\.photos\/2560\/1440\?random=\d+$/);
+	});
+
+	it("縦長の画面では、高さが幅より大きい縦長の URL を要求する", async () => {
+		setScreen(390, 844, 3);
+		const plugin = createPlugin();
+		await loadWith(plugin, { useRandomImages: true });
+
+		expect(plugin.getImageUrls()[0]).toMatch(
+			/^https:\/\/picsum\.photos\/1170\/2532\?random=\d+$/,
+		);
+	});
+
+	it("画面サイズが範囲外でも、要求サイズは各辺 320〜5000px に収める", async () => {
+		setScreen(100, 3000, 2);
+		const plugin = createPlugin();
+		await loadWith(plugin, { useRandomImages: true });
+
+		expect(plugin.getImageUrls()[0]).toMatch(
+			/^https:\/\/picsum\.photos\/320\/5000\?random=\d+$/,
+		);
+	});
+
+	it("幅・高さ・画素密度が数値として取れないときは、従来どおり 1920×1080 を要求する", async () => {
+		// window はあるが画面の値を持たない状態
+		const plugin = createPlugin();
+		await loadWith(plugin, { useRandomImages: true });
+
+		expect(plugin.getImageUrls()[0]).toMatch(
+			/^https:\/\/picsum\.photos\/1920\/1080\?random=\d+$/,
+		);
+
+		vi.stubGlobal("innerWidth", Number.NaN);
+		expect(plugin.getImageUrls()[0]).toMatch(
+			/^https:\/\/picsum\.photos\/1920\/1080\?random=\d+$/,
+		);
+	});
+
+	it("window 自体が無いときも、1920×1080 にフォールバックする", async () => {
+		vi.stubGlobal("window", undefined);
+		const plugin = createPlugin();
+		await loadWith(plugin, { useRandomImages: true });
+
+		expect(plugin.getImageUrls()[0]).toMatch(
+			/^https:\/\/picsum\.photos\/1920\/1080\?random=\d+$/,
+		);
 	});
 
 	it("無効にした画像は含めない", async () => {
@@ -686,6 +732,14 @@ function stubDom(body: FakeElement) {
 	);
 }
 
+// 画面の大きさと画素密度を差し替える。テストでは window が globalThis を
+// 指すため、同名のグローバルとして stub すると window.innerWidth などに見える
+const setScreen = (width: number, height: number, ratio: number) => {
+	vi.stubGlobal("innerWidth", width);
+	vi.stubGlobal("innerHeight", height);
+	vi.stubGlobal("devicePixelRatio", ratio);
+};
+
 // document / window はテスト環境に存在しないため、onload の registerDomEvent に
 // 渡せるよう全テストに最小限のものを用意する。DOM を使う describe では
 // stubDom が document を body 付きのものに置き換える
@@ -856,6 +910,7 @@ describe("スライドの切り替え", () => {
 	});
 
 	it("ランダム画像では、切り替えのたびに新しい URL を1件作って読み込む", async () => {
+		setScreen(1280, 720, 1);
 		await start({ useRandomImages: true });
 
 		await tick();
@@ -864,8 +919,25 @@ describe("スライドの切り替え", () => {
 
 		expect(loads).toHaveLength(2);
 		for (const { url } of loads) {
-			expect(url).toMatch(/^https:\/\/picsum\.photos\/1920\/1080\?random=\d+$/);
+			expect(url).toMatch(/^https:\/\/picsum\.photos\/1280\/720\?random=\d+$/);
 		}
+	});
+
+	it("ランダム画像では、画面の大きさを変えたあとの切り替えから新しいサイズで要求する", async () => {
+		setScreen(1280, 720, 1);
+		const { container } = await start({ useRandomImages: true });
+		const before = srcs(container)[0];
+
+		// 画面を縮めても、表示中の画像はそのまま差し替えない
+		setScreen(800, 600, 2);
+		expect(srcs(container)[0]).toBe(before);
+
+		// 次の切り替えからは新しい画面サイズで要求する
+		await tick();
+		expect(loads).toHaveLength(1);
+		expect(loads[0]!.url).toMatch(
+			/^https:\/\/picsum\.photos\/1600\/1200\?random=\d+$/,
+		);
 	});
 
 	it("読み込みに失敗したら切り替えを見送り、今の画像を表示し続ける", async () => {
@@ -1773,9 +1845,10 @@ describe("次へ・前へ・一時停止とシャッフル", () => {
 		const random = vi
 			.spyOn(Math, "random")
 			.mockImplementation(() => (seed++ % 1000) / 1000);
+		setScreen(1600, 900, 1);
 		const { plugin } = await start({ useRandomImages: true });
 		const url = (n: number) =>
-			`https://picsum.photos/1920/1080?random=${n}`;
+			`https://picsum.photos/1600/900?random=${n}`;
 
 		// 表示中は random=0。次へで random=1、さらに random=2 を履歴に足す
 		await tick();
@@ -1821,9 +1894,10 @@ describe("次へ・前へ・一時停止とシャッフル", () => {
 		const random = vi
 			.spyOn(Math, "random")
 			.mockImplementation(() => (seed++ % 1000) / 1000);
+		setScreen(1600, 900, 1);
 		const { plugin } = await start({ useRandomImages: true });
 		const url = (n: number) =>
-			`https://picsum.photos/1920/1080?random=${n}`;
+			`https://picsum.photos/1600/900?random=${n}`;
 
 		// 初期の1件に100件足して履歴は101件分 → 先頭の random=0 が捨てられる
 		for (let i = 0; i < 100; i++) {
