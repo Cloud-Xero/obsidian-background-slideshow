@@ -21,6 +21,7 @@ An [Obsidian](https://obsidian.md) plugin that displays background image slidesh
 - Per-pane transparency controls (pane, UI, tabs)
 - Drag & drop image reordering
 - Toggle on/off via command palette
+- Pauses while the window is hidden or unfocused, so no images are switched or downloaded in the background
 
 ## Usage
 
@@ -70,6 +71,8 @@ This plugin loads background images over the network in the following cases:
 - **Use random images** is Off and you add an image URL: the image is loaded from that URL.
 
 Images from your vault are loaded locally and are never sent anywhere. The plugin does not send telemetry or analytics.
+
+While the Obsidian window is hidden or unfocused — minimized, in the background on mobile, or while another app or window has focus — the slideshow pauses: no images are switched or loaded until the window becomes visible again.
 
 ### Vault file list
 
