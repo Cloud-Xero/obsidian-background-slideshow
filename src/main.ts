@@ -1,17 +1,28 @@
-import { Plugin } from "obsidian";
+import { debounce, Plugin } from "obsidian";
 import {
 	type BackgroundSlideshowSettings,
+	type ImageData,
 	DEFAULT_SETTINGS,
 	BackgroundSlideshowSettingTab,
 } from "./settings";
 import { Slideshow } from "./slideshow";
 import { applyTransparency, isTransparencyActive } from "./transparency";
 import { applyImageEffects } from "./image-effects";
+import { isPathWithinFolder } from "./vault-file";
 
 export default class BackgroundSlideshowPlugin extends Plugin {
 	settings: BackgroundSlideshowSettings;
 
 	private readonly slideshow = new Slideshow(this.app, () => this.settings);
+
+	// フォルダ指定の中身が変わったとき、続けて起きた変更をまとめて1回だけ作り直す
+	private readonly restartSlideshowDebounced = debounce(
+		() => {
+			if (this.settings.enabled) this.startSlideshow();
+		},
+		1000,
+		true,
+	);
 
 	async onload() {
 		await this.loadSettings();
@@ -31,6 +42,8 @@ export default class BackgroundSlideshowPlugin extends Plugin {
 			if (this.settings.enabled) {
 				this.startSlideshow();
 			}
+			// Vault の読み込み時に create が大量に来るため、レイアウト完了後に登録する
+			this.registerVaultEvents();
 		});
 
 		this.addCommand({
@@ -49,7 +62,39 @@ export default class BackgroundSlideshowPlugin extends Plugin {
 	}
 
 	onunload() {
+		this.restartSlideshowDebounced.cancel();
 		this.stopSlideshow();
+	}
+
+	// 指定したフォルダの中身の追加・削除・改名を追い、変わったらスライドショーを作り直す
+	private registerVaultEvents(): void {
+		const restartIfFolderChanged = (paths: string[]) => {
+			const folderPaths = this.settings.images
+				.filter((image) => image.enabled && image.type === "folder")
+				.map((image) => image.path);
+			if (folderPaths.length === 0) return;
+			const affected = folderPaths.some((folderPath) =>
+				paths.some((path) => isPathWithinFolder(path, folderPath)),
+			);
+			if (affected) this.restartSlideshowDebounced();
+		};
+
+		this.registerEvent(
+			this.app.vault.on("create", (file) =>
+				restartIfFolderChanged([file.path]),
+			),
+		);
+		this.registerEvent(
+			this.app.vault.on("delete", (file) =>
+				restartIfFolderChanged([file.path]),
+			),
+		);
+		// 改名は新旧どちらのパスでも判定する（フォルダ内への移動・フォルダ自身の改名の両方を拾う）
+		this.registerEvent(
+			this.app.vault.on("rename", (file, oldPath) =>
+				restartIfFolderChanged([file.path, oldPath]),
+			),
+		);
 	}
 
 	async loadSettings() {
@@ -74,10 +119,23 @@ export default class BackgroundSlideshowPlugin extends Plugin {
 		) {
 			this.settings.images = (this.settings.images as unknown as string[]).map(
 				(path) => ({
+					type: "file",
 					path,
 					enabled: true,
 				}),
 			);
+			await this.saveSettings();
+		}
+
+		// 既存設定のマイグレーション（type の無い項目 → type: "file"）
+		// 保存データには type が無い項目が残るため、ここでは部分的な型として扱う
+		const loadedImages = this.settings.images as Partial<ImageData>[];
+		if (loadedImages.some((imageData) => imageData.type === undefined)) {
+			this.settings.images = loadedImages.map((imageData) => ({
+				type: imageData.type ?? "file",
+				path: imageData.path ?? "",
+				enabled: imageData.enabled ?? true,
+			}));
 			await this.saveSettings();
 		}
 

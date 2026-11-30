@@ -130,16 +130,35 @@ describe("README の Vault ファイル一覧の記述", () => {
 		expect(read("src/ui/image-select-modal.ts")).toMatch(/vault\s*\.getFiles\(\)/);
 	});
 
-	it("一覧は保存・送信されず、保存されるのは画像パスと有効フラグのみと明記している", () => {
+	it("一覧は保存・送信されず、保存されるのはパス・種別・有効フラグのみと明記している", () => {
 		expect(vaultList).toMatch(/not saved or sent anywhere/);
-		expect(vaultList).toMatch(/paths of the images you add and whether each image is enabled/);
+		expect(vaultList).toMatch(
+			/paths of the entries you add, whether each entry is a file or a folder, and whether each entry is enabled/,
+		);
 	});
 
-	it("設定に保存される画像データのキーが path と enabled だけで、README の記述と一致する", () => {
+	it("設定に保存される画像データのキーが path・type・enabled だけで、README の記述と一致する", () => {
 		const src = read("src/settings.ts");
 		const body = src.match(/interface ImageData\s*{([^}]*)}/)?.[1] ?? "";
 		const keys = [...body.matchAll(/^\s*(\w+)\??:/gm)].map((m) => m[1]);
-		expect(keys.sort()).toEqual(["enabled", "path"]);
+		expect(keys.sort()).toEqual(["enabled", "path", "type"]);
+	});
+
+	it("フォルダ指定の読み取りについて説明し、操作名と実装（getAllFolders）が一致する", () => {
+		expect(vaultList).toContain("**Add folder from vault**");
+		expect(read("src/settings.ts")).toContain(
+			'.setTitle("Add folder from vault")',
+		);
+		expect(vaultList).toMatch(/list of folders in your vault/);
+		expect(read("src/ui/folder-select-modal.ts")).toMatch(
+			/vault\s*\.getAllFolders\(\)/,
+		);
+	});
+
+	it("フォルダ内とサブフォルダの画像を読み、変更を監視し、ルートは選べないと明記している", () => {
+		expect(vaultList).toMatch(/inside that folder and its subfolders/);
+		expect(vaultList).toMatch(/added, deleted, or renamed/);
+		expect(vaultList).toMatch(/root folder cannot be selected/);
 	});
 });
 

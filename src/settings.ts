@@ -8,10 +8,12 @@ import {
 	type SettingDefinitionItem,
 } from "obsidian";
 import type BackgroundSlideshowPlugin from "./main";
-import { findVaultFile } from "./vault-file";
+import { findVaultFile, findVaultFolder } from "./vault-file";
 import { MultiImageSelectModal } from "./ui/image-select-modal";
+import { FolderSelectModal } from "./ui/folder-select-modal";
 
 export interface ImageData {
+	type: "file" | "folder";
 	path: string;
 	enabled: boolean;
 }
@@ -42,14 +44,17 @@ export const DEFAULT_SETTINGS: BackgroundSlideshowSettings = {
 	imageBrightness: 1,
 };
 
-// 選んだパスのうち、まだ登録されていないものだけを有効な画像として足す。足した件数を返す
-export function appendNewImages(images: ImageData[], paths: string[]): number {
+// 選んだ項目のうち、まだ登録されていないパスだけを有効な画像として足す。足した件数を返す
+export function appendNewImages(
+	images: ImageData[],
+	entries: Omit<ImageData, "enabled">[],
+): number {
 	const registered = new Set(images.map((image) => image.path));
 	let added = 0;
-	for (const path of paths) {
+	for (const { type, path } of entries) {
 		if (registered.has(path)) continue;
 		registered.add(path);
-		images.push({ path, enabled: true });
+		images.push({ type, path, enabled: true });
 		added++;
 	}
 	return added;
@@ -114,17 +119,23 @@ export class BackgroundSlideshowSettingTab extends PluginSettingTab {
 	private refreshImageHeadings(): void {
 		for (const { index, setting } of this.imageRows) {
 			const entry = this.plugin.settings.images[index];
-			if (entry) setting.setName(this.imageHeading(entry.path, entry.enabled, index));
+			if (entry) setting.setName(this.imageHeading(entry, index));
 		}
 	}
 
-	// 見出し: 有効/無効 + 種別 + ファイル名。Vault に無いローカル画像には「Not found」を付ける
-	private imageHeading(path: string, enabled: boolean, index: number): string {
-		const pathParts = path.split("/");
+	// 見出し: 有効/無効 + 種別 + 名前。Vault に無いローカル画像・フォルダには「Not found」を付ける
+	private imageHeading(imageData: ImageData, index: number): string {
+		const pathParts = imageData.path.split("/");
 		const displayName = pathParts[pathParts.length - 1] || `Image ${index + 1}`;
-		const isUrl = isUrlPath(path);
-		const notFound = !isUrl && !findVaultFile(this.app, path) ? " (Not found)" : "";
-		return `${enabled ? "✓" : "✗"} ${isUrl ? "URL" : "Local"} - ${displayName}${notFound}`;
+		const isUrl = isUrlPath(imageData.path);
+		const exists =
+			imageData.type === "folder"
+				? findVaultFolder(this.app, imageData.path) !== null
+				: isUrl || findVaultFile(this.app, imageData.path) !== null;
+		const notFound = exists ? "" : " (Not found)";
+		const kind =
+			imageData.type === "folder" ? "Folder" : isUrl ? "URL" : "Local";
+		return `${imageData.enabled ? "✓" : "✗"} ${kind} - ${displayName}${notFound}`;
 	}
 
 	getSettingDefinitions(): SettingDefinitionItem<SettingKey>[] {
@@ -324,25 +335,29 @@ export class BackgroundSlideshowSettingTab extends PluginSettingTab {
 		imageData: ImageData,
 		index: number,
 	): SettingDefinition<SettingKey> {
-		const placeholderFor = (path: string) =>
-			isUrlPath(path) ? "https://..." : "path/to/image.png";
+		const placeholderFor = (entry: ImageData) =>
+			entry.type === "folder"
+				? "path/to/folder"
+				: isUrlPath(entry.path)
+					? "https://..."
+					: "path/to/image.png";
 
 		return {
-			name: this.imageHeading(imageData.path, imageData.enabled, index),
+			name: this.imageHeading(imageData, index),
 			render: (setting) => {
 				this.imageRows.push({ index, setting });
 				setting
-					.setName(this.imageHeading(imageData.path, imageData.enabled, index))
+					.setName(this.imageHeading(imageData, index))
 					.addText((text) =>
 						text
-							.setPlaceholder(placeholderFor(imageData.path))
+							.setPlaceholder(placeholderFor(imageData))
 							.setValue(imageData.path)
 							.onChange((value) => {
 								const entry = this.plugin.settings.images[index];
 								if (!entry) return;
 								entry.path = value;
 								// 見出しは保存時に作り直す（入力中は変えない）
-								text.setPlaceholder(placeholderFor(entry.path));
+								text.setPlaceholder(placeholderFor(entry));
 								this.saveAndRestartDebounced();
 							}),
 					)
@@ -356,7 +371,7 @@ export class BackgroundSlideshowSettingTab extends PluginSettingTab {
 								const entry = this.plugin.settings.images[index];
 								if (entry) entry.enabled = value;
 								setting.setName(
-									this.imageHeading(entry?.path ?? imageData.path, value, index),
+									this.imageHeading(entry ?? imageData, index),
 								);
 								toggle.setTooltip(
 									value ? "Disable this image" : "Enable this image",
@@ -370,7 +385,7 @@ export class BackgroundSlideshowSettingTab extends PluginSettingTab {
 		};
 	}
 
-	// 追加ボタンから Vault の画像か URL を選んで追加する
+	// 追加ボタンから Vault の画像・フォルダか URL を選んで追加する
 	private showAddImageMenu(el: HTMLElement): void {
 		const menu = new Menu();
 		menu.addItem((item) =>
@@ -384,7 +399,28 @@ export class BackgroundSlideshowSettingTab extends PluginSettingTab {
 							// 念のため、登録済みのパスはここでも足さない
 							const added = appendNewImages(
 								this.plugin.settings.images,
-								files.map((file) => file.path),
+								files.map((file) => ({
+									type: "file",
+									path: file.path,
+								})),
+							);
+							if (added > 0) void this.saveImagesAndRefresh(true);
+						},
+						this.plugin.settings.images.map((image) => image.path),
+					).open();
+				}),
+		);
+		menu.addItem((item) =>
+			item
+				.setTitle("Add folder from vault")
+				.setIcon("folder")
+				.onClick(() => {
+					new FolderSelectModal(
+						this.app,
+						(folder) => {
+							const added = appendNewImages(
+								this.plugin.settings.images,
+								[{ type: "folder", path: folder.path }],
 							);
 							if (added > 0) void this.saveImagesAndRefresh(true);
 						},
@@ -398,6 +434,7 @@ export class BackgroundSlideshowSettingTab extends PluginSettingTab {
 				.setIcon("link")
 				.onClick(() => {
 					this.plugin.settings.images.push({
+						type: "file",
 						path: "https://",
 						enabled: true,
 					});

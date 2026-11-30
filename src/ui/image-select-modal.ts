@@ -1,4 +1,5 @@
 import { type App, Modal, type TFile } from "obsidian";
+import { isImageFile } from "../vault-file";
 
 // パスに検索語を含むか（大文字と小文字は区別しない）。空の検索語はすべてに一致する
 export const matchesImageFilter = (path: string, query: string): boolean =>
@@ -25,20 +26,7 @@ export class MultiImageSelectModal extends Modal {
 		contentEl.empty();
 		contentEl.createEl("h2", { text: "Select images" });
 
-		const imageExtensions = [
-			"jpg",
-			"jpeg",
-			"png",
-			"gif",
-			"webp",
-			"svg",
-			"bmp",
-			"heic",
-			"heif",
-		];
-		const imageFiles = this.app.vault
-			.getFiles()
-			.filter((file) => imageExtensions.includes(file.extension.toLowerCase()));
+		const imageFiles = this.app.vault.getFiles().filter(isImageFile);
 
 		const searchInput = contentEl.createEl("input", {
 			type: "search",

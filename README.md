@@ -66,7 +66,9 @@ Images from your vault are loaded locally and are never sent anywhere. The plugi
 
 ### Vault file list
 
-**Add image from vault** reads the list of all files in your vault when you open its dialog. The list is used only to show image files as choices. It is not saved or sent anywhere, and it is discarded when the dialog closes. The only things saved in the plugin settings are the paths of the images you add and whether each image is enabled.
+**Add image from vault** reads the list of all files in your vault when you open its dialog. The list is used only to show image files as choices. It is not saved or sent anywhere, and it is discarded when the dialog closes. The only things saved in the plugin settings are the paths of the entries you add, whether each entry is a file or a folder, and whether each entry is enabled.
+
+**Add folder from vault** reads the list of folders in your vault when you open its dialog. While a folder entry is enabled, the plugin reads the image files inside that folder and its subfolders, and watches for files being added, deleted, or renamed in it to refresh the slideshow. The vault root folder cannot be selected, and only the folders you add are read.
 
 ## Installation
 

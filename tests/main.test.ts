@@ -1,5 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from "vitest";
-import { TFile, type App, type PluginManifest } from "obsidian";
+import {
+	TFile,
+	TFolder,
+	type App,
+	type PluginManifest,
+	type TAbstractFile,
+} from "obsidian";
 import BackgroundSlideshowPlugin from "../src/main";
 import { LAYER_VISIBLE_CLASS } from "../src/slideshow";
 import { loadImage } from "../src/image-loader";
@@ -12,24 +18,38 @@ vi.mock("../src/image-loader", () => ({ loadImage: vi.fn() }));
 const makeFile = (path: string): TFile => {
 	const file = new TFile();
 	file.path = path;
+	file.extension = path.split(".").pop() ?? "";
 	return file;
+};
+
+// Vault に存在するフォルダとして扱う TFolder を作る
+const makeFolder = (path: string, children: TAbstractFile[] = []): TFolder => {
+	const folder = new TFolder();
+	folder.path = path;
+	folder.children = children;
+	return folder;
 };
 
 interface FakeVaultOptions {
 	files?: TFile[];
+	folders?: TFolder[];
 	// このパスを調べると例外を投げる（想定外のエラーの再現用）
 	throwOn?: string[];
 }
 
 const createPlugin = (options: FakeVaultOptions = {}) => {
 	const files = new Map((options.files ?? []).map((f) => [f.path, f]));
+	const folders = new Map((options.folders ?? []).map((f) => [f.path, f]));
 	const throwOn = options.throwOn ?? [];
 	const app = {
 		vault: {
 			getAbstractFileByPath: (path: string) => {
 				if (throwOn.includes(path)) throw new Error("boom");
-				return files.get(path) ?? null;
+				return files.get(path) ?? folders.get(path) ?? null;
 			},
+			getFolderByPath: (path: string) => folders.get(path) ?? null,
+			getAllFolders: () => [...folders.values()],
+			on: vi.fn(() => ({})),
 			getResourcePath: (file: TFile) => `app://local/${file.path}`,
 		},
 		workspace: {
@@ -62,8 +82,8 @@ describe("loadSettings", () => {
 		await plugin.loadSettings();
 
 		const expected: ImageData[] = [
-			{ path: "a.png", enabled: true },
-			{ path: "https://example.com/b.jpg", enabled: true },
+			{ type: "file", path: "a.png", enabled: true },
+			{ type: "file", path: "https://example.com/b.jpg", enabled: true },
 		];
 		expect(plugin.settings.images).toEqual(expected);
 		expect(saveData).toHaveBeenCalledTimes(1);
@@ -109,9 +129,43 @@ describe("loadSettings", () => {
 		expect(saveData).not.toHaveBeenCalled();
 	});
 
+	it("type の無い項目に type: \"file\" を足して保存し、type 済みの項目は変えない", async () => {
+		const plugin = createPlugin();
+		vi.spyOn(plugin, "loadData").mockResolvedValue({
+			images: [
+				{ path: "a.png", enabled: true },
+				{ type: "folder", path: "images", enabled: false },
+			],
+		});
+		const saveData = vi.spyOn(plugin, "saveData").mockResolvedValue();
+
+		await plugin.loadSettings();
+
+		expect(plugin.settings.images).toEqual([
+			{ type: "file", path: "a.png", enabled: true },
+			{ type: "folder", path: "images", enabled: false },
+		]);
+		expect(saveData).toHaveBeenCalledTimes(1);
+	});
+
+	it("すべての項目に type があるときは保存し直さない", async () => {
+		const plugin = createPlugin();
+		vi.spyOn(plugin, "loadData").mockResolvedValue({
+			images: [{ type: "file", path: "a.png", enabled: true }],
+		});
+		const saveData = vi.spyOn(plugin, "saveData").mockResolvedValue();
+
+		await plugin.loadSettings();
+
+		expect(saveData).not.toHaveBeenCalled();
+	});
+
 	it("新形式の画像リストはそのまま使い、保存し直さない", async () => {
 		const plugin = createPlugin();
-		const images: ImageData[] = [{ path: "a.png", enabled: false }];
+		const images: ImageData[] = [
+			{ type: "file", path: "a.png", enabled: false },
+			{ type: "folder", path: "images", enabled: true },
+		];
 		vi.spyOn(plugin, "loadData").mockResolvedValue({ images });
 		const saveData = vi.spyOn(plugin, "saveData").mockResolvedValue();
 
@@ -126,7 +180,11 @@ describe("loadSettings", () => {
 		vi.spyOn(plugin, "loadData").mockResolvedValue(null);
 
 		await plugin.loadSettings();
-		plugin.settings.images.push({ path: "a.png", enabled: true });
+		plugin.settings.images.push({
+			type: "file",
+			path: "a.png",
+			enabled: true,
+		});
 
 		expect(plugin.settings.images).not.toBe(DEFAULT_SETTINGS.images);
 		expect(DEFAULT_SETTINGS.images).toEqual([]);
@@ -137,7 +195,11 @@ describe("loadSettings", () => {
 		vi.spyOn(plugin, "loadData").mockResolvedValue({});
 
 		await plugin.loadSettings();
-		plugin.settings.images.push({ path: "a.png", enabled: true });
+		plugin.settings.images.push({
+			type: "file",
+			path: "a.png",
+			enabled: true,
+		});
 		plugin.settings.images.splice(0, 1);
 
 		expect(DEFAULT_SETTINGS.images).toEqual([]);
@@ -163,7 +225,11 @@ describe("loadSettings", () => {
 		vi.spyOn(plugin, "loadData").mockResolvedValue(saved);
 
 		await plugin.loadSettings();
-		plugin.settings.images.push({ path: "b.png", enabled: true });
+		plugin.settings.images.push({
+			type: "file",
+			path: "b.png",
+			enabled: true,
+		});
 		plugin.settings.images.shift();
 
 		expect(plugin.settings.images).not.toBe(saved.images);
@@ -178,7 +244,11 @@ describe("loadSettings", () => {
 
 		await first.loadSettings();
 		await second.loadSettings();
-		first.settings.images.push({ path: "a.png", enabled: true });
+		first.settings.images.push({
+			type: "file",
+			path: "a.png",
+			enabled: true,
+		});
 
 		expect(second.settings.images).toEqual([]);
 	});
@@ -271,6 +341,117 @@ describe("getImageUrls", () => {
 		});
 
 		expect(plugin.getImageUrls()).toEqual(["https://example.com/ok.jpg"]);
+		expect(warn).toHaveBeenCalledTimes(1);
+		warn.mockRestore();
+	});
+
+	it("フォルダを指定すると、フォルダとサブフォルダの画像をパス順に追加する", async () => {
+		const folder = makeFolder("images", [
+			makeFile("images/b.png"),
+			makeFolder("images/sub", [
+				makeFile("images/sub/c.png"),
+				makeFile("images/sub/note.md"),
+			]),
+			makeFile("images/a.jpg"),
+		]);
+		const plugin = createPlugin({ folders: [folder] });
+		await loadWith(plugin, {
+			useRandomImages: false,
+			images: [{ type: "folder", path: "images", enabled: true }],
+		});
+
+		expect(plugin.getImageUrls()).toEqual([
+			"app://local/images/a.jpg",
+			"app://local/images/b.png",
+			"app://local/images/sub/c.png",
+		]);
+	});
+
+	it("無効にしたフォルダは対象にしない", async () => {
+		const folder = makeFolder("images", [makeFile("images/a.png")]);
+		const plugin = createPlugin({ folders: [folder] });
+		await loadWith(plugin, {
+			useRandomImages: false,
+			images: [{ type: "folder", path: "images", enabled: false }],
+		});
+
+		expect(plugin.getImageUrls()).toEqual([]);
+	});
+
+	it("ファイル指定とフォルダ内の画像が重なるときは1回だけ入れる", async () => {
+		const folder = makeFolder("images", [
+			makeFile("images/a.png"),
+			makeFile("images/b.png"),
+		]);
+		const plugin = createPlugin({
+			folders: [folder],
+			files: [makeFile("images/a.png"), makeFile("images/b.png")],
+		});
+		await loadWith(plugin, {
+			useRandomImages: false,
+			images: [
+				{ type: "file", path: "images/a.png", enabled: true },
+				{ type: "folder", path: "images", enabled: true },
+			],
+		});
+
+		expect(plugin.getImageUrls()).toEqual([
+			"app://local/images/a.png",
+			"app://local/images/b.png",
+		]);
+	});
+
+	it("重なり合う2つのフォルダを指定しても、画像は1回だけ入る", async () => {
+		const folder = makeFolder("images", [
+			makeFile("images/a.png"),
+			makeFolder("images/sub", [makeFile("images/sub/c.png")]),
+		]);
+		const sub = makeFolder("images/sub", [makeFile("images/sub/c.png")]);
+		const plugin = createPlugin({ folders: [folder, sub] });
+		await loadWith(plugin, {
+			useRandomImages: false,
+			images: [
+				{ type: "folder", path: "images", enabled: true },
+				{ type: "folder", path: "images/sub", enabled: true },
+			],
+		});
+
+		expect(plugin.getImageUrls()).toEqual([
+			"app://local/images/a.png",
+			"app://local/images/sub/c.png",
+		]);
+	});
+
+	it("見つからないフォルダは警告して飛ばし、他の項目は返す", async () => {
+		const plugin = createPlugin();
+		const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+		await loadWith(plugin, {
+			useRandomImages: false,
+			images: [
+				{ type: "folder", path: "missing", enabled: true },
+				{ type: "file", path: "https://example.com/ok.jpg", enabled: true },
+			],
+		});
+
+		expect(plugin.getImageUrls()).toEqual(["https://example.com/ok.jpg"]);
+		expect(warn).toHaveBeenCalledTimes(1);
+		expect(warn).toHaveBeenCalledWith(
+			expect.stringContaining("Folder not found"),
+			"missing",
+		);
+		warn.mockRestore();
+	});
+
+	it("ルートフォルダは対象外なので警告して飛ばす", async () => {
+		const root = makeFolder("/", [makeFile("a.png")]);
+		const plugin = createPlugin({ folders: [root] });
+		const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+		await loadWith(plugin, {
+			useRandomImages: false,
+			images: [{ type: "folder", path: "/", enabled: true }],
+		});
+
+		expect(plugin.getImageUrls()).toEqual([]);
 		expect(warn).toHaveBeenCalledTimes(1);
 		warn.mockRestore();
 	});
@@ -905,5 +1086,164 @@ describe("透過用 CSS 変数の後片付け", () => {
 
 		expect(body.children).toHaveLength(0);
 		expect(classes.has("background-slideshow-active")).toBe(false);
+	});
+});
+
+describe("フォルダ内の変更追従", () => {
+	beforeEach(() => {
+		vi.useFakeTimers();
+	});
+
+	afterEach(() => {
+		vi.useRealTimers();
+	});
+
+	// onload() 後に onLayoutReady のコールバックを実行し、Vault のイベントハンドラを取り出す
+	const loadPlugin = async (
+		images: Record<string, unknown>[],
+		enabled = true,
+	) => {
+		const plugin = createPlugin();
+		vi.spyOn(plugin, "loadData").mockResolvedValue({
+			useRandomImages: false,
+			enabled,
+			images,
+		});
+		// 実体は DOM を触るため、呼ばれた回数だけを数える差し替えにする
+		const start = vi
+			.spyOn(plugin, "startSlideshow")
+			.mockImplementation(() => {});
+		await plugin.onload();
+		const { workspace, vault } = plugin.app as unknown as {
+			workspace: { onLayoutReady: Mock };
+			vault: { on: Mock };
+		};
+		const onLayoutReady = workspace.onLayoutReady.mock.calls[0]?.[0] as
+			| (() => void)
+			| undefined;
+		onLayoutReady?.();
+		// レイアウト完了時の開始分は数えないようにする
+		start.mockClear();
+		return { plugin, start, vaultOn: vault.on };
+	};
+
+	const handler = (vaultOn: Mock, name: string) => {
+		const call = vaultOn.mock.calls.find(([n]) => n === name);
+		return call?.[1] as
+			| ((file: TAbstractFile, oldPath?: string) => void)
+			| undefined;
+	};
+
+	const folderImages = [{ type: "folder", path: "images", enabled: true }];
+
+	it("レイアウト完了後に Vault の create / delete / rename を登録する", async () => {
+		const { vaultOn } = await loadPlugin(folderImages);
+
+		const names = vaultOn.mock.calls.map((call) => String(call[0]));
+		expect(names).toEqual(
+			expect.arrayContaining(["create", "delete", "rename"]),
+		);
+	});
+
+	it("フォルダ内でファイルが作られると、続けて来た変更をまとめて1回だけ作り直す", async () => {
+		const { start, vaultOn } = await loadPlugin(folderImages);
+		const create = handler(vaultOn, "create");
+		if (!create) throw new Error("create ハンドラがありません");
+
+		create(makeFile("images/new.png"));
+		create(makeFile("images/sub/new.png"));
+		vi.advanceTimersByTime(999);
+		expect(start).not.toHaveBeenCalled();
+
+		vi.advanceTimersByTime(1);
+		expect(start).toHaveBeenCalledTimes(1);
+	});
+
+	it("フォルダの外の変更では作り直さない", async () => {
+		const { start, vaultOn } = await loadPlugin(folderImages);
+		const create = handler(vaultOn, "create");
+		if (!create) throw new Error("create ハンドラがありません");
+
+		create(makeFile("other/new.png"));
+		vi.advanceTimersByTime(2000);
+
+		expect(start).not.toHaveBeenCalled();
+	});
+
+	it("フォルダ内の削除でも作り直す", async () => {
+		const { start, vaultOn } = await loadPlugin(folderImages);
+		const remove = handler(vaultOn, "delete");
+		if (!remove) throw new Error("delete ハンドラがありません");
+
+		remove(makeFile("images/old.png"));
+		vi.advanceTimersByTime(1000);
+
+		expect(start).toHaveBeenCalledTimes(1);
+	});
+
+	it("改名は新パスと旧パスの両方で判定し、フォルダ自身の改名も拾う", async () => {
+		const { start, vaultOn } = await loadPlugin(folderImages);
+		const rename = handler(vaultOn, "rename");
+		if (!rename) throw new Error("rename ハンドラがありません");
+
+		// フォルダ内への移動（新パスが内側）
+		rename(makeFile("images/b.png"), "outside/b.png");
+		vi.advanceTimersByTime(1000);
+		expect(start).toHaveBeenCalledTimes(1);
+		start.mockClear();
+
+		// フォルダ内からの移動（旧パスが内側）
+		rename(makeFile("outside/c.png"), "images/c.png");
+		vi.advanceTimersByTime(1000);
+		expect(start).toHaveBeenCalledTimes(1);
+		start.mockClear();
+
+		// フォルダ自身の改名
+		rename(makeFolder("images-renamed"), "images");
+		vi.advanceTimersByTime(1000);
+		expect(start).toHaveBeenCalledTimes(1);
+		start.mockClear();
+
+		// 無関係の改名では動かない
+		rename(makeFile("other/a.png"), "other/b.png");
+		vi.advanceTimersByTime(1000);
+		expect(start).not.toHaveBeenCalled();
+	});
+
+	it("フォルダ項目が無いときは変更しても何もしない", async () => {
+		const { start, vaultOn } = await loadPlugin([
+			{ type: "file", path: "images/a.png", enabled: true },
+		]);
+		const create = handler(vaultOn, "create");
+		if (!create) throw new Error("create ハンドラがありません");
+
+		create(makeFile("images/new.png"));
+		vi.advanceTimersByTime(2000);
+
+		expect(start).not.toHaveBeenCalled();
+	});
+
+	it("フォルダ項目が無効なら作り直さない", async () => {
+		const { start, vaultOn } = await loadPlugin([
+			{ type: "folder", path: "images", enabled: false },
+		]);
+		const create = handler(vaultOn, "create");
+		if (!create) throw new Error("create ハンドラがありません");
+
+		create(makeFile("images/new.png"));
+		vi.advanceTimersByTime(2000);
+
+		expect(start).not.toHaveBeenCalled();
+	});
+
+	it("スライドショーが無効なら、フォルダ内の変更があっても作り直さない", async () => {
+		const { start, vaultOn } = await loadPlugin(folderImages, false);
+		const create = handler(vaultOn, "create");
+		if (!create) throw new Error("create ハンドラがありません");
+
+		create(makeFile("images/new.png"));
+		vi.advanceTimersByTime(2000);
+
+		expect(start).not.toHaveBeenCalled();
 	});
 });
