@@ -37,4 +37,20 @@ describe("styles.css", () => {
 			expect(selector).not.toContain(boosted);
 		}
 	});
+
+	it("背景画像に CSS 変数のぼかし・明るさ・拡大率を適用する", () => {
+		const image = rules.find(
+			(r) => r.selector === ".background-slideshow-image",
+		);
+		expect(image).toBeTruthy();
+		expect(image!.body).toMatch(
+			/filter:\s*blur\(var\(--background-slideshow-blur,\s*0px\)\)/,
+		);
+		expect(image!.body).toMatch(
+			/brightness\(var\(--background-slideshow-brightness,\s*1\)\)/,
+		);
+		expect(image!.body).toMatch(
+			/transform:\s*scale\(var\(--background-slideshow-scale,\s*1\)\)/,
+		);
+	});
 });

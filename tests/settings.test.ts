@@ -102,6 +102,7 @@ const setup = (
 		settings,
 		saveSettings: vi.fn(async () => {}),
 		startSlideshow: vi.fn(),
+		applyImageEffects: vi.fn(),
 	};
 	const tab = new BackgroundSlideshowSettingTab(
 		fakeApp,
@@ -390,5 +391,88 @@ describe("ランダム画像の設定（useRandomImages）", () => {
 		expect(plugin.saveSettings).toHaveBeenCalledTimes(1);
 		expect(refreshDomState).toHaveBeenCalledTimes(1);
 		expect(plugin.startSlideshow).not.toHaveBeenCalled();
+	});
+});
+
+describe("画像効果の設定（Image effects）", () => {
+	const numberControlOf = (name: string) => {
+		const { tab } = setup([{ path: "a.png", enabled: true }]);
+		const group = tab
+			.getSettingDefinitions()
+			.find(
+				(item) =>
+					"type" in item &&
+					item.type === "group" &&
+					item.heading === "Image effects",
+			);
+		if (!group || !("items" in group) || !group.items) {
+			throw new Error("Image effects グループが見つかりません");
+		}
+		const item = group.items.find((i) => "name" in i && i.name === name);
+		if (!item || !("control" in item)) {
+			throw new Error(`${name} の設定項目が見つかりません`);
+		}
+		const control = item.control;
+		if (!control || control.type !== "number") {
+			throw new Error(`${name} は数値入力ではありません`);
+		}
+		return control;
+	};
+
+	it("Image blur と Image brightness の設定項目があり、範囲は 0–20 と 0–2", () => {
+		const blur = numberControlOf("Image blur");
+		const brightness = numberControlOf("Image brightness");
+
+		expect([blur.min, blur.max]).toEqual([0, 20]);
+		expect([brightness.min, brightness.max]).toEqual([0, 2]);
+	});
+
+	it("ぼかしは 0 と 20 を受け付け、範囲外と数値でない値はエラーを返す", () => {
+		const validate = numberControlOf("Image blur").validate;
+		if (!validate) throw new Error("validate がありません");
+
+		expect(validate(0)).toBeUndefined();
+		expect(validate(20)).toBeUndefined();
+		expect(validate(-1)).toBe("Enter a number between 0 and 20");
+		expect(validate(21)).toBe("Enter a number between 0 and 20");
+		expect(validate(Number.NaN)).toBe(
+			"Enter a number between 0 and 20",
+		);
+	});
+
+	it("明るさは 0 と 2 を受け付け、範囲外と数値でない値はエラーを返す", () => {
+		const validate = numberControlOf("Image brightness").validate;
+		if (!validate) throw new Error("validate がありません");
+
+		expect(validate(0)).toBeUndefined();
+		expect(validate(2)).toBeUndefined();
+		expect(validate(-0.1)).toBe("Enter a number between 0 and 2");
+		expect(validate(2.1)).toBe("Enter a number between 0 and 2");
+		expect(validate(Number.NaN)).toBe("Enter a number between 0 and 2");
+	});
+
+	it("値を変えると保存し、表示中のスライドショーにすぐ反映する", async () => {
+		const { plugin, tab } = setup([{ path: "a.png", enabled: true }], {
+			enabled: true,
+		});
+
+		await tab.setControlValue("imageBlur", 10);
+		expect(plugin.settings.imageBlur).toBe(10);
+		await tab.setControlValue("imageBrightness", 0.5);
+		expect(plugin.settings.imageBrightness).toBe(0.5);
+
+		expect(plugin.saveSettings).toHaveBeenCalledTimes(2);
+		expect(plugin.applyImageEffects).toHaveBeenCalledTimes(2);
+	});
+
+	it("スライドショーが無効なら、保存だけして反映はしない", async () => {
+		const { plugin, tab } = setup([{ path: "a.png", enabled: true }], {
+			enabled: false,
+		});
+
+		await tab.setControlValue("imageBlur", 10);
+
+		expect(plugin.saveSettings).toHaveBeenCalledTimes(1);
+		expect(plugin.applyImageEffects).not.toHaveBeenCalled();
 	});
 });

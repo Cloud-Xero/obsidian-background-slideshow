@@ -6,6 +6,7 @@ import {
 } from "./settings";
 import { Slideshow } from "./slideshow";
 import { applyTransparency, isTransparencyActive } from "./transparency";
+import { applyImageEffects } from "./image-effects";
 
 export default class BackgroundSlideshowPlugin extends Plugin {
 	settings: BackgroundSlideshowSettings;
@@ -104,5 +105,9 @@ export default class BackgroundSlideshowPlugin extends Plugin {
 
 	applyTransparency() {
 		applyTransparency(this.settings);
+	}
+
+	applyImageEffects() {
+		applyImageEffects(this.settings);
 	}
 }

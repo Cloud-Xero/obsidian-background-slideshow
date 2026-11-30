@@ -357,16 +357,22 @@ describe("スライドの切り替え", () => {
 		createDiv: () => FakeElement;
 	};
 	let loads: Deferred[];
+	let bodyVars: Map<string, string>;
 
 	beforeEach(() => {
 		vi.useFakeTimers();
+		bodyVars = new Map();
 		body = Object.assign(new FakeElement("body"), {
 			classList: { add: () => {}, remove: () => {} },
 			createDiv: () => new FakeElement("div"),
 		});
 		body.style = Object.assign(body.style, {
-			setProperty: () => {},
-			removeProperty: () => {},
+			setProperty: (n: string, v: string) => {
+				bodyVars.set(n, v);
+			},
+			removeProperty: (n: string) => {
+				bodyVars.delete(n);
+			},
 		});
 		stubDom(body);
 		vi.stubGlobal("window", globalThis);
@@ -613,6 +619,34 @@ describe("スライドの切り替え", () => {
 		expect(third.children).toHaveLength(2);
 		expect(revoke).not.toHaveBeenCalled();
 		revoke.mockRestore();
+	});
+
+	it("開始すると画像効果の CSS 変数を設定し、停止すると消す", async () => {
+		const { plugin } = await start({
+			useRandomImages: false,
+			images: urlImages,
+			imageBlur: 10,
+			imageBrightness: 0.5,
+		});
+
+		expect(bodyVars.get("--background-slideshow-blur")).toBe("10px");
+		expect(bodyVars.get("--background-slideshow-brightness")).toBe("0.5");
+		expect(Number(bodyVars.get("--background-slideshow-scale"))).toBeGreaterThan(
+			1,
+		);
+
+		plugin.stopSlideshow();
+
+		expect(bodyVars.has("--background-slideshow-blur")).toBe(false);
+		expect(bodyVars.has("--background-slideshow-brightness")).toBe(false);
+		expect(bodyVars.has("--background-slideshow-scale")).toBe(false);
+	});
+
+	it("画像が0枚ならコンテナを作らず、画像効果の CSS 変数も設定しない", async () => {
+		await start({ useRandomImages: false, images: [] });
+
+		expect(body.children).toHaveLength(0);
+		expect(bodyVars.has("--background-slideshow-blur")).toBe(false);
 	});
 });
 
