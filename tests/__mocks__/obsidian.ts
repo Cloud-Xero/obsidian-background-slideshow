@@ -7,6 +7,14 @@ export class Component {
 	load(): void {}
 	unload(): void {}
 	registerEvent(_eventRef: unknown): void {}
+	// DOM イベントの登録は記録だけして実際にはイベントを張らない。
+	// テスト側は vi.spyOn で呼び出しとハンドラを取り出して手動で発火させる
+	registerDomEvent(
+		_el: unknown,
+		_type: string,
+		_callback: unknown,
+		_options?: unknown,
+	): void {}
 }
 
 export class Plugin extends Component {

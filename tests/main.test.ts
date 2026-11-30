@@ -669,13 +669,42 @@ function newFakeElement(tag: string, opts?: { cls?: string }): FakeElement {
 	return el;
 }
 
+// document.hidden / document.hasFocus() をテストから切り替えるための状態
+const viewState = { hidden: false, focused: true };
+
 // document.body と、Obsidian のグローバル createDiv を差し替える
 function stubDom(body: FakeElement) {
-	vi.stubGlobal("document", { body });
+	vi.stubGlobal("document", {
+		body,
+		get hidden() {
+			return viewState.hidden;
+		},
+		hasFocus: () => viewState.focused,
+	});
 	vi.stubGlobal("createDiv", (opts?: { cls?: string }) =>
 		newFakeElement("div", opts),
 	);
 }
+
+// document / window はテスト環境に存在しないため、onload の registerDomEvent に
+// 渡せるよう全テストに最小限のものを用意する。DOM を使う describe では
+// stubDom が document を body 付きのものに置き換える
+beforeEach(() => {
+	viewState.hidden = false;
+	viewState.focused = true;
+	vi.stubGlobal("document", {
+		body: undefined,
+		get hidden() {
+			return viewState.hidden;
+		},
+		hasFocus: () => viewState.focused,
+	});
+	vi.stubGlobal("window", globalThis);
+});
+
+afterEach(() => {
+	vi.unstubAllGlobals();
+});
 
 interface Deferred {
 	url: string;
@@ -1873,5 +1902,281 @@ describe("コマンド登録", () => {
 		expect(nextImage).toHaveBeenCalledTimes(1);
 		expect(previousImage).toHaveBeenCalledTimes(1);
 		expect(togglePause).toHaveBeenCalledTimes(1);
+	});
+});
+
+describe("画面が見えていない間の停止と再開", () => {
+	const DURATION_SECONDS = 10;
+	// main.ts が可視性ハンドラに使っている debounce の待ち時間
+	const VISIBILITY_DEBOUNCE_MS = 100;
+	let body: FakeElement;
+	let loads: Deferred[];
+
+	beforeEach(() => {
+		vi.useFakeTimers();
+		body = Object.assign(new FakeElement("body"), {
+			classList: { add: () => {}, remove: () => {} },
+			createDiv: () => new FakeElement("div"),
+		});
+		body.style = Object.assign(body.style, {
+			setProperty: () => {},
+			removeProperty: () => {},
+		});
+		stubDom(body);
+		vi.stubGlobal("window", globalThis);
+		vi.stubGlobal("getComputedStyle", () => ({
+			backgroundColor: "rgb(1, 2, 3)",
+		}));
+
+		loads = [];
+		vi.mocked(loadImage).mockReset();
+		vi.mocked(loadImage).mockImplementation(
+			(img, url) =>
+				new Promise<boolean>((resolve) => {
+					(img as unknown as FakeElement).src = url;
+					loads.push({ url, resolve });
+				}),
+		);
+	});
+
+	afterEach(() => {
+		vi.useRealTimers();
+		vi.unstubAllGlobals();
+	});
+
+	const urlImages = [
+		{ path: "https://example.com/a.jpg", enabled: true },
+		{ path: "https://example.com/b.jpg", enabled: true },
+		{ path: "https://example.com/c.jpg", enabled: true },
+	];
+
+	// onload を実行し、registerDomEvent に渡されたハンドラと
+	// レイアウト完了のコールバックを取り出す
+	const loadPlugin = async (data: Record<string, unknown> = {}) => {
+		const plugin = createPlugin();
+		vi.spyOn(plugin, "loadData").mockResolvedValue({
+			duration: DURATION_SECONDS,
+			useRandomImages: false,
+			images: urlImages,
+			...data,
+		});
+		const registerDomEvent = vi.spyOn(plugin, "registerDomEvent");
+		await plugin.onload();
+		const { workspace } = plugin.app as unknown as {
+			workspace: { onLayoutReady: Mock };
+		};
+		const onLayoutReady = workspace.onLayoutReady.mock.calls[0]?.[0] as
+			| (() => void)
+			| undefined;
+		const handlers = registerDomEvent.mock.calls.map(
+			([target, type, cb]) => ({
+				target,
+				type: String(type),
+				cb: cb as () => void,
+			}),
+		);
+		return {
+			plugin,
+			registerDomEvent,
+			handlers,
+			layoutReady: () => onLayoutReady?.(),
+		};
+	};
+
+	const visible = (container: FakeElement) =>
+		container.children.map((layer) => layer.hasClass(LAYER_VISIBLE_CLASS));
+
+	const tick = async () => {
+		vi.advanceTimersByTime(DURATION_SECONDS * 1000);
+		await Promise.resolve();
+	};
+	const settle = async (index: number, ok: boolean) => {
+		loads[index]!.resolve(ok);
+		await Promise.resolve();
+		await Promise.resolve();
+	};
+
+	// 可視性イベントを発生させ、debounce の待ち時間を進めてハンドラを実行する
+	const fire = async (
+		handlers: { type: string; cb: () => void }[],
+		type: string,
+	) => {
+		for (const h of handlers.filter((h) => h.type === type)) h.cb();
+		await vi.advanceTimersByTimeAsync(VISIBILITY_DEBOUNCE_MS + 50);
+	};
+
+	const hide = (handlers: { type: string; cb: () => void }[]) => {
+		viewState.hidden = true;
+		return fire(handlers, "visibilitychange");
+	};
+	const show = (handlers: { type: string; cb: () => void }[]) => {
+		viewState.hidden = false;
+		return fire(handlers, "visibilitychange");
+	};
+
+	it("visibilitychange・blur・focus を registerDomEvent で登録する", async () => {
+		const { registerDomEvent } = await loadPlugin();
+
+		const calls = registerDomEvent.mock.calls.map(([target, type]) => [
+			(target as unknown) === document ? "document" : "window",
+			String(type),
+		]);
+		expect(calls).toEqual(
+			expect.arrayContaining([
+				["document", "visibilitychange"],
+				["window", "blur"],
+				["window", "focus"],
+			]),
+		);
+	});
+
+	it("非表示になるとタイマーが止まり、表示に戻ると新しく数え直して再開する", async () => {
+		const { layoutReady, handlers } = await loadPlugin();
+		layoutReady();
+		const container = body.children[0]!;
+
+		await tick();
+		expect(loads).toHaveLength(1);
+		await settle(0, true);
+
+		await hide(handlers);
+		await vi.advanceTimersByTimeAsync(DURATION_SECONDS * 3000);
+		expect(loads).toHaveLength(1);
+
+		await show(handlers);
+		// タイマーは数え直されるので、戻った直後には切り替わらない
+		await vi.advanceTimersByTimeAsync(DURATION_SECONDS * 1000 - 100);
+		expect(loads).toHaveLength(1);
+		await vi.advanceTimersByTimeAsync(100);
+		expect(loads).toHaveLength(2);
+		expect(loads[1]!.url).toBe("https://example.com/c.jpg");
+
+		// コンテナは作り直されず、実行中のものがそのまま残る
+		expect(body.children[0]).toBe(container);
+	});
+
+	it("フォーカスが外れても非表示とみなし、フォーカスが戻ると再開する", async () => {
+		const { layoutReady, handlers } = await loadPlugin();
+		layoutReady();
+
+		viewState.focused = false;
+		await fire(handlers, "blur");
+		await vi.advanceTimersByTimeAsync(DURATION_SECONDS * 3000);
+		expect(loads).toHaveLength(0);
+
+		viewState.focused = true;
+		await fire(handlers, "focus");
+		await tick();
+		expect(loads).toHaveLength(1);
+	});
+
+	it("非表示中の開始はコンテナを作らず、表示に戻るまで最初の画像も読み込まない", async () => {
+		viewState.hidden = true;
+		const { layoutReady, handlers } = await loadPlugin();
+		layoutReady();
+
+		expect(body.children).toHaveLength(0);
+		expect(loads).toHaveLength(0);
+
+		await show(handlers);
+
+		expect(body.children).toHaveLength(1);
+		expect(
+			body.children[0]!.children[0]!.querySelector("img")!.src,
+		).toBe("https://example.com/a.jpg");
+	});
+
+	it("非表示中に停止してから表示へ戻っても、スライドショーは再開しない", async () => {
+		viewState.hidden = true;
+		const { plugin, layoutReady, handlers } = await loadPlugin();
+		layoutReady();
+		plugin.stopSlideshow();
+
+		await show(handlers);
+
+		expect(body.children).toHaveLength(0);
+		await vi.advanceTimersByTimeAsync(DURATION_SECONDS * 2000);
+		expect(loads).toHaveLength(0);
+	});
+
+	it("一時停止したまま非表示になり表示に戻っても、タイマーは再開しない", async () => {
+		const { plugin, layoutReady, handlers } = await loadPlugin();
+		layoutReady();
+		plugin.togglePause();
+
+		await hide(handlers);
+		await show(handlers);
+		await vi.advanceTimersByTimeAsync(DURATION_SECONDS * 3000);
+
+		expect(loads).toHaveLength(0);
+	});
+
+	it("非表示中に一時停止を解除しても、表示に戻るまでタイマーは動かない", async () => {
+		const { plugin, layoutReady, handlers } = await loadPlugin();
+		layoutReady();
+
+		await hide(handlers);
+		plugin.togglePause();
+		await show(handlers);
+		await vi.advanceTimersByTimeAsync(DURATION_SECONDS * 3000);
+		expect(loads).toHaveLength(0);
+
+		// もう一度隠して解除すると、表示に戻ってからタイマーが動く
+		await hide(handlers);
+		plugin.togglePause();
+		await vi.advanceTimersByTimeAsync(DURATION_SECONDS * 3000);
+		expect(loads).toHaveLength(0);
+
+		await show(handlers);
+		await tick();
+		expect(loads).toHaveLength(1);
+	});
+
+	it("読み込み中に非表示になってもその読み込みは完了するが、新しい読み込みは起きない", async () => {
+		const { layoutReady, handlers } = await loadPlugin();
+		layoutReady();
+		const container = body.children[0]!;
+
+		await tick();
+		expect(loads).toHaveLength(1);
+
+		await hide(handlers);
+		await settle(0, true);
+		expect(visible(container)).toEqual([false, true]);
+
+		await vi.advanceTimersByTimeAsync(DURATION_SECONDS * 3000);
+		expect(loads).toHaveLength(1);
+	});
+
+	it("非表示の間は次へ・前へによる切り替えも行わない", async () => {
+		const { plugin, layoutReady, handlers } = await loadPlugin();
+		layoutReady();
+
+		await hide(handlers);
+		await plugin.nextImage();
+		await plugin.previousImage();
+
+		expect(loads).toHaveLength(0);
+	});
+
+	it("onunload で待ち中の可視性ハンドラはキャンセルされ、あとから実行されない", async () => {
+		viewState.hidden = true;
+		const { plugin, layoutReady, handlers } = await loadPlugin();
+		layoutReady();
+		expect(body.children).toHaveLength(0);
+
+		// 表示に戻るイベントを起こすが、debounce の待ち時間の途中で unload する
+		viewState.hidden = false;
+		for (const h of handlers.filter(
+			(h) => h.type === "visibilitychange",
+		)) {
+			h.cb();
+		}
+		await vi.advanceTimersByTimeAsync(50);
+		plugin.onunload();
+		await vi.advanceTimersByTimeAsync(500);
+
+		expect(body.children).toHaveLength(0);
+		expect(loads).toHaveLength(0);
 	});
 });
