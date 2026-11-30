@@ -63,10 +63,34 @@ class FakeToggle {
 	}
 }
 
+class FakeDropdown {
+	value = "";
+	options: { value: string; display: string }[] = [];
+	handler: ChangeHandler<string> | null = null;
+	addOption(value: string, display: string) {
+		this.options.push({ value, display });
+		return this;
+	}
+	setValue(value: string) {
+		this.value = value;
+		return this;
+	}
+	onChange(handler: ChangeHandler<string>) {
+		this.handler = handler;
+		return this;
+	}
+	// ユーザーが選択肢を選んだときと同じく、値を変えて onChange を呼ぶ
+	async select(value: string) {
+		this.value = value;
+		await this.handler?.(value);
+	}
+}
+
 class FakeSetting {
 	name = "";
 	text = new FakeText();
 	toggle = new FakeToggle();
+	dropdown = new FakeDropdown();
 	setName(name: string) {
 		this.name = name;
 		return this;
@@ -77,6 +101,10 @@ class FakeSetting {
 	}
 	addToggle(cb: (toggle: FakeToggle) => unknown) {
 		cb(this.toggle);
+		return this;
+	}
+	addDropdown(cb: (dropdown: FakeDropdown) => unknown) {
+		cb(this.dropdown);
 		return this;
 	}
 }
@@ -148,7 +176,7 @@ describe("画像パスの入力", () => {
 	});
 
 	it("連続して入力しても、入力が止まるまで保存もスライドショーの作り直しもしない", async () => {
-		const { plugin, setting } = setup([{ type: "file", path: "", enabled: true }]);
+		const { plugin, setting } = setup([{ type: "file", path: "", enabled: true, theme: "both" }]);
 
 		for (const value of ["i", "im", "img", "img/", "img/a.png"]) {
 			setting.text.input(value);
@@ -161,7 +189,7 @@ describe("画像パスの入力", () => {
 	});
 
 	it("最後の入力から1秒たつと、1回だけ保存してスライドショーを作り直す", async () => {
-		const { plugin, setting } = setup([{ type: "file", path: "", enabled: true }]);
+		const { plugin, setting } = setup([{ type: "file", path: "", enabled: true, theme: "both" }]);
 
 		setting.text.input("a");
 		setting.text.input("a.png");
@@ -174,7 +202,7 @@ describe("画像パスの入力", () => {
 	});
 
 	it("入力のたびに待ち時間が延びる", async () => {
-		const { plugin, setting } = setup([{ type: "file", path: "", enabled: true }]);
+		const { plugin, setting } = setup([{ type: "file", path: "", enabled: true, theme: "both" }]);
 
 		setting.text.input("a");
 		await vi.advanceTimersByTimeAsync(600);
@@ -187,7 +215,7 @@ describe("画像パスの入力", () => {
 	});
 
 	it("スライドショーが無効なら、保存だけしてスライドショーは作り直さない", async () => {
-		const { plugin, setting } = setup([{ type: "file", path: "", enabled: true }], {
+		const { plugin, setting } = setup([{ type: "file", path: "", enabled: true, theme: "both" }], {
 			enabled: false,
 		});
 
@@ -199,7 +227,7 @@ describe("画像パスの入力", () => {
 	});
 
 	it("プレースホルダーは入力に合わせてすぐ変わり、見出しは保存されるまで変わらない", async () => {
-		const { setting } = setup([{ type: "file", path: "images/red.png", enabled: true }]);
+		const { setting } = setup([{ type: "file", path: "images/red.png", enabled: true, theme: "both" }]);
 		expect(setting.name).toBe("✓ Local - red.png");
 		expect(setting.text.placeholder).toBe("path/to/image.png");
 
@@ -222,14 +250,14 @@ describe("画像の見出しの Not found 表示", () => {
 	});
 
 	it("Vault に無いローカル画像の見出しには Not found が付く", () => {
-		const { setting } = setup([{ type: "file", path: "images/missing.png", enabled: true }]);
+		const { setting } = setup([{ type: "file", path: "images/missing.png", enabled: true, theme: "both" }]);
 
 		expect(setting.name).toBe("✓ Local - missing.png (Not found)");
 	});
 
 	it("Vault にあるローカル画像と URL の画像には Not found が付かない", () => {
-		const local = setup([{ type: "file", path: "images/red.png", enabled: true }]).setting;
-		const url = setup([{ type: "file", path: "https://example.com/blue.jpg", enabled: true }])
+		const local = setup([{ type: "file", path: "images/red.png", enabled: true, theme: "both" }]).setting;
+		const url = setup([{ type: "file", path: "https://example.com/blue.jpg", enabled: true, theme: "both" }])
 			.setting;
 
 		expect(local.name).toBe("✓ Local - red.png");
@@ -237,7 +265,7 @@ describe("画像の見出しの Not found 表示", () => {
 	});
 
 	it("存在しないパスを直して保存すると、見出しの Not found が消える", async () => {
-		const { setting } = setup([{ type: "file", path: "images/missing.png", enabled: true }]);
+		const { setting } = setup([{ type: "file", path: "images/missing.png", enabled: true, theme: "both" }]);
 
 		setting.text.input("images/red.png");
 		expect(setting.name).toBe("✓ Local - missing.png (Not found)");
@@ -258,7 +286,7 @@ describe("フォルダの見出し", () => {
 
 	it("フォルダの項目は Folder と表示し、プレースホルダーはフォルダ用になる", () => {
 		const { setting } = setup([
-			{ type: "folder", path: "images", enabled: true },
+			{ type: "folder", path: "images", enabled: true, theme: "both" },
 		]);
 
 		expect(setting.name).toBe("✓ Folder - images");
@@ -267,7 +295,7 @@ describe("フォルダの見出し", () => {
 
 	it("Vault に無いフォルダの見出しには Not found が付く", () => {
 		const { setting } = setup([
-			{ type: "folder", path: "missing", enabled: true },
+			{ type: "folder", path: "missing", enabled: true, theme: "both" },
 		]);
 
 		expect(setting.name).toBe("✓ Folder - missing (Not found)");
@@ -284,7 +312,7 @@ describe("設定画面を閉じたとき", () => {
 	});
 
 	it("待ち中の保存があれば、1秒を待たずにすぐ保存する", async () => {
-		const { plugin, tab, setting } = setup([{ type: "file", path: "", enabled: true }]);
+		const { plugin, tab, setting } = setup([{ type: "file", path: "", enabled: true, theme: "both" }]);
 
 		setting.text.input("a.png");
 		tab.hide();
@@ -299,7 +327,7 @@ describe("設定画面を閉じたとき", () => {
 	});
 
 	it("待ち中の保存がなければ、何もしない", async () => {
-		const { plugin, tab } = setup([{ type: "file", path: "a.png", enabled: true }]);
+		const { plugin, tab } = setup([{ type: "file", path: "a.png", enabled: true, theme: "both" }]);
 
 		tab.hide();
 		await vi.advanceTimersByTimeAsync(1000);
@@ -319,7 +347,7 @@ describe("画像の有効・無効のトグル", () => {
 	});
 
 	it("切り替えるとすぐ保存し、見出しの ✓ / ✗ も変わる", async () => {
-		const { plugin, setting } = setup([{ type: "file", path: "images/red.png", enabled: true }]);
+		const { plugin, setting } = setup([{ type: "file", path: "images/red.png", enabled: true, theme: "both" }]);
 
 		await setting.toggle.click(false);
 
@@ -330,7 +358,7 @@ describe("画像の有効・無効のトグル", () => {
 	});
 
 	it("パスの入力直後に切り替えても、保存と作り直しは1回だけ", async () => {
-		const { plugin, setting } = setup([{ type: "file", path: "", enabled: true }]);
+		const { plugin, setting } = setup([{ type: "file", path: "", enabled: true, theme: "both" }]);
 
 		setting.text.input("images/red.png");
 		await setting.toggle.click(false);
@@ -343,15 +371,71 @@ describe("画像の有効・無効のトグル", () => {
 			type: "file",
 			path: "images/red.png",
 			enabled: false,
+			theme: "both",
 		});
 		expect(setting.name).toBe("✗ Local - red.png");
+	});
+});
+
+describe("画像ごとのテーマ選択（theme ドロップダウン）", () => {
+	beforeEach(() => {
+		vi.useFakeTimers();
+	});
+
+	afterEach(() => {
+		vi.useRealTimers();
+	});
+
+	it("Both themes / Light theme / Dark theme の3択で、保存済みの値が選ばれている", () => {
+		const { setting } = setup([
+			{ type: "file", path: "images/red.png", enabled: true, theme: "dark" },
+		]);
+
+		expect(setting.dropdown.options).toEqual([
+			{ value: "both", display: "Both themes" },
+			{ value: "light", display: "Light theme" },
+			{ value: "dark", display: "Dark theme" },
+		]);
+		expect(setting.dropdown.value).toBe("dark");
+	});
+
+	it("選び直すと値を更新してすぐ保存し、スライドショーを作り直す", async () => {
+		const { plugin, setting } = setup([
+			{ type: "file", path: "images/red.png", enabled: true, theme: "both" },
+		]);
+
+		await setting.dropdown.select("light");
+
+		expect(plugin.settings.images[0]?.theme).toBe("light");
+		expect(plugin.saveSettings).toHaveBeenCalledTimes(1);
+		expect(plugin.startSlideshow).toHaveBeenCalledTimes(1);
+	});
+
+	it("パスの入力直後に選び直しても、保存と作り直しは1回だけ", async () => {
+		const { plugin, setting } = setup([
+			{ type: "file", path: "", enabled: true, theme: "both" },
+		]);
+
+		setting.text.input("images/red.png");
+		await setting.dropdown.select("dark");
+		await vi.advanceTimersByTimeAsync(1000);
+
+		expect(plugin.saveSettings).toHaveBeenCalledTimes(1);
+		expect(plugin.startSlideshow).toHaveBeenCalledTimes(1);
+		// パスの変更もテーマの保存に含まれている
+		expect(plugin.settings.images[0]).toEqual({
+			type: "file",
+			path: "images/red.png",
+			enabled: true,
+			theme: "dark",
+		});
 	});
 });
 
 describe("Vault から選んだ画像の追加（appendNewImages）", () => {
 	it("登録済みのパスは足さず、新しいパスだけを有効な状態で足す", () => {
 		const images: ImageData[] = [
-			{ type: "file", path: "images/red.png", enabled: false },
+			{ type: "file", path: "images/red.png", enabled: false, theme: "both" },
 		];
 
 		const added = appendNewImages(images, [
@@ -361,8 +445,8 @@ describe("Vault から選んだ画像の追加（appendNewImages）", () => {
 
 		expect(added).toBe(1);
 		expect(images).toEqual([
-			{ type: "file", path: "images/red.png", enabled: false },
-			{ type: "file", path: "images/blue.png", enabled: true },
+			{ type: "file", path: "images/red.png", enabled: false, theme: "both" },
+			{ type: "file", path: "images/blue.png", enabled: true, theme: "both" },
 		]);
 	});
 
@@ -398,7 +482,7 @@ describe("Vault から選んだ画像の追加（appendNewImages）", () => {
 
 		expect(added).toBe(1);
 		expect(images).toEqual([
-			{ type: "folder", path: "images", enabled: true },
+			{ type: "folder", path: "images", enabled: true, theme: "both" },
 		]);
 	});
 });
@@ -406,7 +490,7 @@ describe("Vault から選んだ画像の追加（appendNewImages）", () => {
 describe("ランダム画像の設定（useRandomImages）", () => {
 	// refreshDomState は Obsidian 本体の機能なので、モックには無い。呼ばれたかだけ見る
 	const setupTab = (enabled: boolean, useRandomImages: boolean) => {
-		const { plugin, tab } = setup([{ type: "file", path: "a.png", enabled: true }], {
+		const { plugin, tab } = setup([{ type: "file", path: "a.png", enabled: true, theme: "both" }], {
 			enabled,
 			useRandomImages,
 		});
@@ -465,7 +549,7 @@ describe("シャッフルの設定（shuffleImages）", () => {
 
 	it("Shuffle images の設定項目があり、手動モードのときだけ表示する", () => {
 		const { plugin, tab } = setup(
-			[{ type: "file", path: "a.png", enabled: true }],
+			[{ type: "file", path: "a.png", enabled: true, theme: "both" }],
 			{ useRandomImages: false },
 		);
 		const item = findShuffleItem(tab);
@@ -480,7 +564,7 @@ describe("シャッフルの設定（shuffleImages）", () => {
 
 	it("切り替えると保存し、スライドショーを作り直す", async () => {
 		const { plugin, tab } = setup(
-			[{ type: "file", path: "a.png", enabled: true }],
+			[{ type: "file", path: "a.png", enabled: true, theme: "both" }],
 			{ enabled: true, useRandomImages: false },
 		);
 
@@ -493,7 +577,7 @@ describe("シャッフルの設定（shuffleImages）", () => {
 
 	it("スライドショーが無効なら、保存だけして作り直さない", async () => {
 		const { plugin, tab } = setup(
-			[{ type: "file", path: "a.png", enabled: true }],
+			[{ type: "file", path: "a.png", enabled: true, theme: "both" }],
 			{ enabled: false, useRandomImages: false },
 		);
 
@@ -506,7 +590,7 @@ describe("シャッフルの設定（shuffleImages）", () => {
 
 describe("画像効果の設定（Image effects）", () => {
 	const numberControlOf = (name: string) => {
-		const { tab } = setup([{ type: "file", path: "a.png", enabled: true }]);
+		const { tab } = setup([{ type: "file", path: "a.png", enabled: true, theme: "both" }]);
 		const group = tab
 			.getSettingDefinitions()
 			.find(
@@ -562,7 +646,7 @@ describe("画像効果の設定（Image effects）", () => {
 	});
 
 	it("値を変えると保存し、表示中のスライドショーにすぐ反映する", async () => {
-		const { plugin, tab } = setup([{ type: "file", path: "a.png", enabled: true }], {
+		const { plugin, tab } = setup([{ type: "file", path: "a.png", enabled: true, theme: "both" }], {
 			enabled: true,
 		});
 
@@ -576,7 +660,7 @@ describe("画像効果の設定（Image effects）", () => {
 	});
 
 	it("スライドショーが無効なら、保存だけして反映はしない", async () => {
-		const { plugin, tab } = setup([{ type: "file", path: "a.png", enabled: true }], {
+		const { plugin, tab } = setup([{ type: "file", path: "a.png", enabled: true, theme: "both" }], {
 			enabled: false,
 		});
 

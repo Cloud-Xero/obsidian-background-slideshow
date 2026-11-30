@@ -130,18 +130,18 @@ describe("README の Vault ファイル一覧の記述", () => {
 		expect(read("src/ui/image-select-modal.ts")).toMatch(/vault\s*\.getFiles\(\)/);
 	});
 
-	it("一覧は保存・送信されず、保存されるのはパス・種別・有効フラグのみと明記している", () => {
+	it("一覧は保存・送信されず、保存されるのはパス・種別・有効フラグ・テーマのみと明記している", () => {
 		expect(vaultList).toMatch(/not saved or sent anywhere/);
 		expect(vaultList).toMatch(
-			/paths of the entries you add, whether each entry is a file or a folder, and whether each entry is enabled/,
+			/paths of the entries you add, whether each entry is a file or a folder, whether each entry is enabled, and which theme each entry applies to/,
 		);
 	});
 
-	it("設定に保存される画像データのキーが path・type・enabled だけで、README の記述と一致する", () => {
+	it("設定に保存される画像データのキーが path・type・enabled・theme だけで、README の記述と一致する", () => {
 		const src = read("src/settings.ts");
 		const body = src.match(/interface ImageData\s*{([^}]*)}/)?.[1] ?? "";
 		const keys = [...body.matchAll(/^\s*(\w+)\??:/gm)].map((m) => m[1]);
-		expect(keys.sort()).toEqual(["enabled", "path", "type"]);
+		expect(keys.sort()).toEqual(["enabled", "path", "theme", "type"]);
 	});
 
 	it("フォルダ指定の読み取りについて説明し、操作名と実装（getAllFolders）が一致する", () => {
@@ -159,6 +159,24 @@ describe("README の Vault ファイル一覧の記述", () => {
 		expect(vaultList).toMatch(/inside that folder and its subfolders/);
 		expect(vaultList).toMatch(/added, deleted, or renamed/);
 		expect(vaultList).toMatch(/root folder cannot be selected/);
+	});
+});
+
+describe("README のテーマ別画像の記述", () => {
+	it("画像・フォルダごとに Both themes / Light theme / Dark theme を選べると記載し、実装の選択肢と一致する", () => {
+		expect(readme).toContain("**Both themes**");
+		expect(readme).toContain("**Light theme**");
+		expect(readme).toContain("**Dark theme**");
+		const src = read("src/settings.ts");
+		expect(src).toContain('.addOption("both", "Both themes")');
+		expect(src).toContain('.addOption("light", "Light theme")');
+		expect(src).toContain('.addOption("dark", "Dark theme")');
+	});
+
+	it("ランダム画像モードでは画像一覧を使わずテーマ別指定が効かないと明記している", () => {
+		expect(readme).toMatch(
+			/random image mode[^.]*per-entry theme settings do not apply/i,
+		);
 	});
 });
 
