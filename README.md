@@ -2,6 +2,16 @@
 
 An [Obsidian](https://obsidian.md) plugin that displays background image slideshows with smooth fade transitions.
 
+## Screenshots
+
+| Light theme | Dark theme |
+|-------------|------------|
+| ![Slideshow background in light theme](https://raw.githubusercontent.com/Cloud-Xero/obsidian-background-slideshow/cd8852afef7a5a89df8eeb4bc0fff35485e15fdb/assets/readme/hero-light.jpg) | ![Slideshow background in dark theme](https://raw.githubusercontent.com/Cloud-Xero/obsidian-background-slideshow/cd8852afef7a5a89df8eeb4bc0fff35485e15fdb/assets/readme/hero-dark.jpg) |
+
+![Plugin settings](https://raw.githubusercontent.com/Cloud-Xero/obsidian-background-slideshow/cd8852afef7a5a89df8eeb4bc0fff35485e15fdb/assets/readme/settings.jpg)
+
+![Fade transition between background images](https://raw.githubusercontent.com/Cloud-Xero/obsidian-background-slideshow/cd8852afef7a5a89df8eeb4bc0fff35485e15fdb/assets/readme/fade-transition.gif)
+
 ## Features
 
 - Background image slideshow with configurable fade transitions
