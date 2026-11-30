@@ -13,6 +13,11 @@ import { applyImageEffects, removeImageEffects } from "./image-effects";
 // フェードは各レイヤーの transition で行う
 export const LAYER_VISIBLE_CLASS = "is-visible";
 
+// slow-zoom efekti: her resimde img'ye yeniden eklenir (animasyon baştan başlar)
+export const IMAGE_ZOOM_CLASS = "is-zooming";
+// 一時停止中 konteynere eklenir; CSS animasyonu da duraklatır
+export const CONTAINER_PAUSED_CLASS = "is-paused";
+
 // Picsum に要求する画像の各辺の範囲。サービス側の上限を超えないよう収める
 const PICSUM_MIN_EDGE = 320;
 const PICSUM_MAX_EDGE = 5000;
@@ -190,6 +195,13 @@ export class Slideshow {
 		document.body.prepend(container);
 		this.backgroundContainer = container;
 
+		// slow-zoom: animasyon süresi = görüntüde kalma + geçiş süresi
+		if (this.settings.imageEffect === "slow-zoom") {
+			container.setCssProps({
+				"--background-slideshow-zoom-duration": `${this.settings.duration + this.settings.fadeTime}s`,
+			});
+		}
+
 		this.imageUrls = imageUrls;
 
 		this.layers = [0, 1].map((index) => {
@@ -206,6 +218,11 @@ export class Slideshow {
 
 		applyTransparency(this.settings);
 		applyImageEffects(this.settings);
+
+		// 初回 resim de efektle başlar
+		const firstImg = this.layers[0]?.querySelector("img");
+		if (firstImg) this.applyZoomClass(firstImg);
+
 		this.activeLayerIndex = 0;
 		this.currentImageIndex = 0;
 		this.startTimer();
@@ -249,6 +266,10 @@ export class Slideshow {
 	togglePause(): void {
 		if (!this.isRunning()) return;
 		this.paused = !this.paused;
+		this.backgroundContainer?.toggleClass(
+			CONTAINER_PAUSED_CLASS,
+			this.paused,
+		);
 		if (this.paused) {
 			this.stopTimer();
 		} else if (this.visible) {
@@ -359,8 +380,19 @@ export class Slideshow {
 
 		currentLayer.removeClass(LAYER_VISIBLE_CLASS);
 		nextLayer.addClass(LAYER_VISIBLE_CLASS);
+		this.applyZoomClass(img);
 		this.activeLayerIndex = nextLayerIndex;
 		return true;
+	}
+
+	// slow-zoom açıksa sınıfı kaldırıp yeniden ekler; reflow animasyonu
+	// resim başına sıfırdan başlatır. is-visible'e bağlı değildir çünkü
+	// fade-out sırasında resmin büyük kalması gerekir
+	private applyZoomClass(img: HTMLElement): void {
+		if (this.settings.imageEffect !== "slow-zoom") return;
+		img.removeClass(IMAGE_ZOOM_CLASS);
+		void img.offsetWidth;
+		img.addClass(IMAGE_ZOOM_CLASS);
 	}
 
 	stop(): void {

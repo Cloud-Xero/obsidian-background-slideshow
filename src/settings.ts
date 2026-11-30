@@ -31,6 +31,7 @@ export interface BackgroundSlideshowSettings {
 	shuffleImages: boolean;
 	imageBlur: number;
 	imageBrightness: number;
+	imageEffect: "none" | "slow-zoom";
 }
 
 export const DEFAULT_SETTINGS: BackgroundSlideshowSettings = {
@@ -45,6 +46,7 @@ export const DEFAULT_SETTINGS: BackgroundSlideshowSettings = {
 	shuffleImages: false,
 	imageBlur: 0,
 	imageBrightness: 1,
+	imageEffect: "none",
 };
 
 // 選んだ項目のうち、まだ登録されていないパスだけを有効な画像として足す。足した件数を返す
@@ -248,6 +250,16 @@ export class BackgroundSlideshowSettingTab extends PluginSettingTab {
 							validate: isBrightness,
 						},
 					},
+					{
+						name: "Image effect",
+						desc: "Effect applied while an image is displayed",
+						control: {
+							type: "dropdown",
+							key: "imageEffect",
+							options: { none: "None", "slow-zoom": "Slow zoom" },
+							defaultValue: DEFAULT_SETTINGS.imageEffect,
+						},
+					},
 				],
 			},
 			{
@@ -326,6 +338,7 @@ export class BackgroundSlideshowSettingTab extends PluginSettingTab {
 			case "duration":
 			case "fadeTime":
 			case "shuffleImages":
+			case "imageEffect":
 				if (settings.enabled) this.plugin.startSlideshow();
 				break;
 			case "paneOpacity":

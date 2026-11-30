@@ -11,6 +11,7 @@
 	overflow: hidden;
 }
 
+/* ぼかし端のはみ出し補正 scale katmanda: img'nin transform'u zoom animasyonuna ayrıldı */
 .background-slideshow-layer {
 	position: absolute;
 	top: 0;
@@ -18,6 +19,7 @@
 	width: 100%;
 	height: 100%;
 	opacity: 0;
+	transform: scale(var(--background-slideshow-scale, 1));
 }
 
 /* 表示中のレイヤー。付け外しで opacity が変わり、transition でフェードする */
@@ -106,7 +108,7 @@ body.background-slideshow-active .empty-state {
 }
 
 /* Background slideshow image */
-/* ぼかし・明るさ・拡大率は body の CSS 変数から取る。変数が無いときは効果なしの既定値 */
+/* ぼかし・明るさは body の CSS 変数から取る。変数が無いときは効果なしの既定値 */
 .background-slideshow-image {
 	width: 100%;
 	height: 100%;
@@ -114,7 +116,31 @@ body.background-slideshow-active .empty-state {
 	object-position: center;
 	filter: blur(var(--background-slideshow-blur, 0px))
 		brightness(var(--background-slideshow-brightness, 1));
-	transform: scale(var(--background-slideshow-scale, 1));
+}
+
+/* 表示中ゆっくり拡大 (slow zoom). Sadece transform: layout yeniden hesaplanmaz */
+@keyframes background-slideshow-zoom {
+	from { transform: scale(1); }
+	to { transform: scale(1.08); }
+}
+
+/* is-zooming her resimde yeniden eklenir, böylece animasyon baştan başlar.
+   forwards: sınıf kalır ve resim büyük kalır; fade-out sırasında scale(1)'e dönmez */
+.background-slideshow-image.is-zooming {
+	animation: background-slideshow-zoom
+		var(--background-slideshow-zoom-duration, 60s) linear forwards;
+}
+
+/* 一時停止中 (is-paused) otomatik geçişle birlikte animasyon da durur */
+.background-slideshow-container.is-paused .background-slideshow-image.is-zooming {
+	animation-play-state: paused;
+}
+
+/* OS'ta "hareketi azalt" açıkken efekt uygulanmaz */
+@media (prefers-reduced-motion: reduce) {
+	.background-slideshow-image.is-zooming {
+		animation: none;
+	}
 }
 
 /* Multi image select modal */
