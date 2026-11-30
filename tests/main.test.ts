@@ -35,19 +35,25 @@ interface FakeVaultOptions {
 	folders?: TFolder[];
 	// このパスを調べると例外を投げる（想定外のエラーの再現用）
 	throwOn?: string[];
+	// このフォルダパスを調べると例外を投げる（フォルダ読み込み時の想定外のエラーの再現用）
+	throwOnFolder?: string[];
 }
 
 const createPlugin = (options: FakeVaultOptions = {}) => {
 	const files = new Map((options.files ?? []).map((f) => [f.path, f]));
 	const folders = new Map((options.folders ?? []).map((f) => [f.path, f]));
 	const throwOn = options.throwOn ?? [];
+	const throwOnFolder = options.throwOnFolder ?? [];
 	const app = {
 		vault: {
 			getAbstractFileByPath: (path: string) => {
 				if (throwOn.includes(path)) throw new Error("boom");
 				return files.get(path) ?? folders.get(path) ?? null;
 			},
-			getFolderByPath: (path: string) => folders.get(path) ?? null,
+			getFolderByPath: (path: string) => {
+				if (throwOnFolder.includes(path)) throw new Error("boom");
+				return folders.get(path) ?? null;
+			},
 			getAllFolders: () => [...folders.values()],
 			on: vi.fn(() => ({})),
 			getResourcePath: (file: TFile) => `app://local/${file.path}`,
@@ -453,6 +459,27 @@ describe("getImageUrls", () => {
 
 		expect(plugin.getImageUrls()).toEqual([]);
 		expect(warn).toHaveBeenCalledTimes(1);
+		warn.mockRestore();
+	});
+
+	it("フォルダの読み込みで例外が出ても、そのフォルダだけ除いて警告し、他は返す", async () => {
+		const plugin = createPlugin({ throwOnFolder: ["broken"] });
+		const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+		await loadWith(plugin, {
+			useRandomImages: false,
+			images: [
+				{ type: "folder", path: "broken", enabled: true },
+				{ type: "file", path: "https://example.com/ok.jpg", enabled: true },
+			],
+		});
+
+		expect(plugin.getImageUrls()).toEqual(["https://example.com/ok.jpg"]);
+		expect(warn).toHaveBeenCalledTimes(1);
+		expect(warn).toHaveBeenCalledWith(
+			expect.stringContaining("Failed to read folder"),
+			"broken",
+			expect.any(Error),
+		);
 		warn.mockRestore();
 	});
 });
