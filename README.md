@@ -74,4 +74,4 @@ Images from your vault are loaded locally and are never sent anywhere. The plugi
 
 ## License
 
-[MIT](LICENSE)
+[0BSD](LICENSE)
