@@ -6,6 +6,10 @@ const readme = readFileSync(new URL("../README.md", import.meta.url), "utf8");
 const read = (path: string) =>
 	readFileSync(new URL(`../${path}`, import.meta.url), "utf8");
 
+// 見出しの行番号を返す（部分文字列ではなく行単位で比較する）
+const headingIndex = (heading: string): number =>
+	readme.split("\n").findIndex((l) => l.trim() === heading);
+
 // 見出しから次の同階層以上の見出しまでを取り出す
 const section = (heading: string): string => {
 	const lines = readme.split("\n");
@@ -53,14 +57,17 @@ describe("README のネットワーク利用とプライバシーの記述", () 
 
 describe("README のスクリーンショット", () => {
 	it("## Screenshots セクションが ## Features より前にある", () => {
-		const screenshots = readme.indexOf("## Screenshots");
-		const features = readme.indexOf("## Features");
+		const screenshots = headingIndex("## Screenshots");
+		const features = headingIndex("## Features");
 		expect(screenshots).toBeGreaterThanOrEqual(0);
 		expect(features).toBeGreaterThan(screenshots);
 	});
 
 	it("冒頭（Features より前）に画像が少なくとも1枚ある", () => {
-		const head = readme.slice(0, readme.indexOf("## Features"));
+		const head = readme
+			.split("\n")
+			.slice(0, headingIndex("## Features"))
+			.join("\n");
 		expect(head).toMatch(/!\[[^\]]*\]\(/);
 	});
 
