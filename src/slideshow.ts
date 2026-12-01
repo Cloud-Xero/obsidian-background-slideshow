@@ -40,12 +40,19 @@ function picsumSize(): { width: number; height: number } {
 	) {
 		return fallback;
 	}
-	const toEdge = (logical: number) =>
-		Math.min(
-			PICSUM_MAX_EDGE,
-			Math.max(PICSUM_MIN_EDGE, Math.round(logical * devicePixelRatio)),
-		);
-	return { width: toEdge(innerWidth), height: toEdge(innerHeight) };
+	const rawWidth = Math.max(1, Math.round(innerWidth * devicePixelRatio));
+	const rawHeight = Math.max(1, Math.round(innerHeight * devicePixelRatio));
+	// 各辺を独立にクランプすると縦横比が画面とずれ、object-fit: cover で
+	// ずれた分だけ余計にトリミングされる。両辺に共通の倍率を掛けて範囲に収める。
+	// 上限と下限を同時に満たせないほど極端な縦横比では、サービス側の上限を優先する
+	const scale = Math.min(
+		Math.max(1, PICSUM_MIN_EDGE / Math.min(rawWidth, rawHeight)),
+		PICSUM_MAX_EDGE / Math.max(rawWidth, rawHeight),
+	);
+	return {
+		width: Math.round(rawWidth * scale),
+		height: Math.round(rawHeight * scale),
+	};
 }
 
 function generatePicsumUrl(): string {
