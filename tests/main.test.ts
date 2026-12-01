@@ -1470,6 +1470,50 @@ describe("次へ・前へ・一時停止とシャッフル", () => {
 		expect(loads).toHaveLength(1);
 	});
 
+	it("一時停止中に作り直しても一時停止は解除されず、自動切り替えは再開しない", async () => {
+		const { plugin } = await start({
+			useRandomImages: false,
+			images: urlImages,
+		});
+
+		plugin.togglePause();
+		plugin.startSlideshow();
+
+		// 作り直したあとも自動切り替えは止まったまま
+		await tick();
+		await tick();
+		expect(loads).toHaveLength(0);
+
+		// 一時停止は維持されているが、手動の次へは使える
+		const pending = plugin.nextImage();
+		expect(loads[0]!.url).toBe("https://example.com/b.jpg");
+		await settle(0, true);
+		await pending;
+	});
+
+	it("読み込み中に一時停止すると、その読み込みが完了しても画像は切り替わらない", async () => {
+		const { plugin, container } = await start({
+			useRandomImages: false,
+			images: urlImages,
+		});
+
+		// 自動切り替えの読み込みが始まったあとで一時停止する
+		await tick();
+		expect(loads).toHaveLength(1);
+		plugin.togglePause();
+		await settle(0, true);
+
+		// 読み込みは完了したが、一時停止のため表示も番号も進まない
+		expect(visible(container)).toEqual([true, false]);
+
+		// 読み込み中フラグは残らないので、手動の次へはそのまま使える
+		const pending = plugin.nextImage();
+		expect(loads[1]!.url).toBe("https://example.com/b.jpg");
+		await settle(1, true);
+		await pending;
+		expect(visible(container)).toEqual([false, true]);
+	});
+
 	it("動いていないときは次へ・前へ・一時停止を実行しても何もしない", async () => {
 		const plugin = createPlugin();
 		vi.spyOn(plugin, "loadData").mockResolvedValue({
