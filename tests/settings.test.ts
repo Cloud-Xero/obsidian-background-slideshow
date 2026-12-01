@@ -329,6 +329,18 @@ describe("画像の有効・無効のトグル", () => {
 		expect(plugin.startSlideshow).toHaveBeenCalledTimes(1);
 	});
 
+	it("行の削除直後など index にデータが無いときも、見出しは切替後の値で描く", async () => {
+		const { plugin, setting } = setup([
+			{ type: "file", path: "images/red.png", enabled: true },
+		]);
+
+		// 並び替え・削除の直後のように、index の要素が無い状態で切り替える
+		plugin.settings.images.splice(0, 1);
+		await setting.toggle.click(false);
+
+		expect(setting.name).toBe("✗ Local - red.png");
+	});
+
 	it("パスの入力直後に切り替えても、保存と作り直しは1回だけ", async () => {
 		const { plugin, setting } = setup([{ type: "file", path: "", enabled: true }]);
 

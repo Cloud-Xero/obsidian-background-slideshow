@@ -371,7 +371,10 @@ export class BackgroundSlideshowSettingTab extends PluginSettingTab {
 								const entry = this.plugin.settings.images[index];
 								if (entry) entry.enabled = value;
 								setting.setName(
-									this.imageHeading(entry ?? imageData, index),
+									this.imageHeading(
+										entry ?? { ...imageData, enabled: value },
+										index,
+									),
 								);
 								toggle.setTooltip(
 									value ? "Disable this image" : "Enable this image",
