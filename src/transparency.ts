@@ -12,6 +12,8 @@ export const TRANSPARENCY_ACTIVE_CLASS = "background-slideshow-active";
 // 透過を適用している間かどうか。ポップアウトウィンドウがあるため、
 // 判定は必ず対象の document に対して行う
 export function isTransparencyActive(doc: Document): boolean {
+	// 閉じかけのウィンドウでは body が取れないことがある
+	if (!doc.body) return false;
 	return doc.body.classList.contains(TRANSPARENCY_ACTIVE_CLASS);
 }
 
@@ -59,6 +61,7 @@ export function applyTransparency(
 	doc: Document,
 	settings: BackgroundSlideshowSettings,
 ): void {
+	if (!doc.body) return;
 	const rgb = getBackgroundRgb(doc);
 	const [paneVar, uiVar, tabVar] = TRANSPARENCY_VARS;
 	doc.body.style.setProperty(
@@ -74,6 +77,7 @@ export function applyTransparency(
 }
 
 export function removeTransparency(doc: Document): void {
+	if (!doc.body) return;
 	doc.body.classList.remove(TRANSPARENCY_ACTIVE_CLASS);
 	for (const name of TRANSPARENCY_VARS) {
 		doc.body.style.removeProperty(name);

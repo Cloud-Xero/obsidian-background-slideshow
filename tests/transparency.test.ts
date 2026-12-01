@@ -173,4 +173,13 @@ describe("transparency", () => {
 		expect(() => removeTransparency(doc)).not.toThrow();
 		expect(isTransparencyActive(doc)).toBe(false);
 	});
+
+	// 閉じかけのウィンドウでは body が取れないことがある
+	it("body が取れない document では、適用・解除・確認のどれも例外にならない", () => {
+		const closingDoc = { body: null } as unknown as Document;
+
+		expect(isTransparencyActive(closingDoc)).toBe(false);
+		expect(() => applyTransparency(closingDoc, settings)).not.toThrow();
+		expect(() => removeTransparency(closingDoc)).not.toThrow();
+	});
 });
