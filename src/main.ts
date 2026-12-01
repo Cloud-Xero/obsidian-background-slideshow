@@ -10,6 +10,10 @@ import { applyTransparency, isTransparencyActive } from "./transparency";
 import { applyImageEffects } from "./image-effects";
 import { isPathWithinFolder } from "./vault-file";
 
+// 保存データを手編集された場合に備え、theme が既知の3値かを判定する
+const isImageTheme = (theme: unknown): theme is ImageData["theme"] =>
+	theme === "both" || theme === "light" || theme === "dark";
+
 export default class BackgroundSlideshowPlugin extends Plugin {
 	settings: BackgroundSlideshowSettings;
 
@@ -162,20 +166,20 @@ export default class BackgroundSlideshowPlugin extends Plugin {
 			await this.saveSettings();
 		}
 
-		// 既存設定のマイグレーション（type の無い項目 → type: "file"、theme の無い項目 → theme: "both"）
-		// 保存データには type・theme が無い項目が残るため、ここでは部分的な型として扱う
+		// 既存設定のマイグレーション（type の無い項目 → type: "file"、theme の無い・未知の値の項目 → theme: "both"）
+		// 保存データには type・theme が無い、または未知の値が残るため、ここでは部分的な型として扱う
 		const loadedImages = this.settings.images as Partial<ImageData>[];
 		if (
 			loadedImages.some(
 				(imageData) =>
-					imageData.type === undefined || imageData.theme === undefined,
+					imageData.type === undefined || !isImageTheme(imageData.theme),
 			)
 		) {
 			this.settings.images = loadedImages.map((imageData) => ({
 				type: imageData.type ?? "file",
 				path: imageData.path ?? "",
 				enabled: imageData.enabled ?? true,
-				theme: imageData.theme ?? "both",
+				theme: isImageTheme(imageData.theme) ? imageData.theme : "both",
 			}));
 			await this.saveSettings();
 		}

@@ -185,6 +185,25 @@ describe("loadSettings", () => {
 		expect(saveData).toHaveBeenCalledTimes(1);
 	});
 
+	it("theme が既知の値でない項目は \"both\" に直して保存し、既知の値は変えない", async () => {
+		const plugin = createPlugin();
+		vi.spyOn(plugin, "loadData").mockResolvedValue({
+			images: [
+				{ type: "file", path: "a.png", enabled: true, theme: "sepia" },
+				{ type: "folder", path: "images", enabled: true, theme: "dark" },
+			],
+		});
+		const saveData = vi.spyOn(plugin, "saveData").mockResolvedValue();
+
+		await plugin.loadSettings();
+
+		expect(plugin.settings.images).toEqual([
+			{ type: "file", path: "a.png", enabled: true, theme: "both" },
+			{ type: "folder", path: "images", enabled: true, theme: "dark" },
+		]);
+		expect(saveData).toHaveBeenCalledTimes(1);
+	});
+
 	it("すべての項目に type と theme があるときは保存し直さない", async () => {
 		const plugin = createPlugin();
 		vi.spyOn(plugin, "loadData").mockResolvedValue({
@@ -605,6 +624,24 @@ describe("getImageUrls", () => {
 		expect(plugin.getImageUrls()).toEqual([]);
 		expect(warn).not.toHaveBeenCalled();
 		warn.mockRestore();
+	});
+
+	it("保存データの theme が未知の値でも \"both\" に正規化され、どちらのテーマでも返す", async () => {
+		const plugin = createPlugin({ darkMode: true });
+		await loadWith(plugin, {
+			useRandomImages: false,
+			images: [
+				{
+					path: "https://example.com/edited.jpg",
+					enabled: true,
+					theme: "sepia",
+				},
+			],
+		});
+
+		expect(plugin.getImageUrls()).toEqual([
+			"https://example.com/edited.jpg",
+		]);
 	});
 });
 
