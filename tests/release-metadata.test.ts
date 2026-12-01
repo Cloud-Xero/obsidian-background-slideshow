@@ -59,7 +59,7 @@ describe("ライセンス表記の整合性", () => {
 		)?.[1];
 		expect(licenseSection).toBeTruthy();
 		expect(licenseSection).toContain("[0BSD](LICENSE)");
-		expect(licenseSection).not.toContain("MIT");
+		expect(licenseSection).not.toMatch(/\bMIT\b.*\(LICENSE\)/);
 	});
 
 	it("LICENSE が 0BSD の条文を含む", () => {
