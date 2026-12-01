@@ -1087,7 +1087,7 @@ describe("スライドの切り替え", () => {
 	});
 });
 
-describe("görüntü efekti (slow zoom)", () => {
+describe("画像効果 (slow zoom)", () => {
 	const DURATION_SECONDS = 10;
 	const FADE_SECONDS = 5;
 	let body: FakeElement;
@@ -1155,7 +1155,7 @@ describe("görüntü efekti (slow zoom)", () => {
 		await Promise.resolve();
 	};
 
-	it("varsayılan efekt \"none\": ne sınıf ne de süre değişkeni eklenir", async () => {
+	it("既定の効果 \"none\" ではクラスも時間変数も付かない", async () => {
 		const { container } = await start({});
 
 		expect(imgOf(container, 0).hasClass(IMAGE_ZOOM_CLASS)).toBe(false);
@@ -1164,7 +1164,7 @@ describe("görüntü efekti (slow zoom)", () => {
 		).toBeUndefined();
 	});
 
-	it("slow-zoom: ilk resme is-zooming eklenir, konteynere duration+fadeTime süresi yazılır", async () => {
+	it("slow-zoom: 最初の画像に is-zooming が付き、コンテナに duration+fadeTime の時間が書かれる", async () => {
 		const { container } = await start({ imageEffect: "slow-zoom" });
 
 		expect(imgOf(container, 0).hasClass(IMAGE_ZOOM_CLASS)).toBe(true);
@@ -1173,7 +1173,7 @@ describe("görüntü efekti (slow zoom)", () => {
 		).toBe(`${DURATION_SECONDS + FADE_SECONDS}s`);
 	});
 
-	it("geçişte yeni resmin img'sine sınıf yeniden eklenir; eski resimde sınıf kalır (fade'de büzüşmez)", async () => {
+	it("切り替えで新しい画像の img にクラスを付け直し、古い画像にはクラスが残る（フェード中に縮まない）", async () => {
 		const { container } = await start({ imageEffect: "slow-zoom" });
 
 		await tick();
@@ -1183,7 +1183,7 @@ describe("görüntü efekti (slow zoom)", () => {
 		expect(imgOf(container, 0).hasClass(IMAGE_ZOOM_CLASS)).toBe(true);
 	});
 
-	it("efekt kapalıyken geçişte de is-zooming eklenmez", async () => {
+	it("効果が無効なら切り替え時にも is-zooming は付かない", async () => {
 		const { container } = await start({ imageEffect: "none" });
 
 		await tick();
@@ -1192,7 +1192,25 @@ describe("görüntü efekti (slow zoom)", () => {
 		expect(imgOf(container, 1).hasClass(IMAGE_ZOOM_CLASS)).toBe(false);
 	});
 
-	it("一時停止中 konteynere is-paused eklenir, devamda kalkar", async () => {
+	it("画像が1枚だけでも、周期ごとに拡大アニメーションをやり直す", async () => {
+		const { container } = await start({
+			imageEffect: "slow-zoom",
+			images: [{ path: "https://example.com/a.jpg", enabled: true }],
+		});
+		const img = imgOf(container, 0);
+		const remove = vi.spyOn(img, "removeClass");
+		const add = vi.spyOn(img, "addClass");
+
+		await tick();
+
+		// 切り替えは起きず画像の読み込みも無いが、クラスは付け直される
+		expect(loads).toHaveLength(0);
+		expect(remove).toHaveBeenCalledWith(IMAGE_ZOOM_CLASS);
+		expect(add).toHaveBeenCalledWith(IMAGE_ZOOM_CLASS);
+		expect(img.hasClass(IMAGE_ZOOM_CLASS)).toBe(true);
+	});
+
+	it("一時停止中はコンテナに is-paused が付き、再開で外れる", async () => {
 		const { plugin, container } = await start({
 			imageEffect: "slow-zoom",
 		});
@@ -2305,6 +2323,37 @@ describe("画面が見えていない間の停止と再開", () => {
 		await vi.advanceTimersByTimeAsync(DURATION_SECONDS * 3000);
 
 		expect(loads).toHaveLength(0);
+	});
+
+	it("非表示の間はコンテナに is-paused が付き、拡大アニメーションも止まる", async () => {
+		const { layoutReady, handlers } = await loadPlugin({
+			imageEffect: "slow-zoom",
+		});
+		layoutReady();
+		const container = body.children[0]!;
+
+		expect(container.hasClass(CONTAINER_PAUSED_CLASS)).toBe(false);
+
+		await hide(handlers);
+		expect(container.hasClass(CONTAINER_PAUSED_CLASS)).toBe(true);
+
+		await show(handlers);
+		expect(container.hasClass(CONTAINER_PAUSED_CLASS)).toBe(false);
+	});
+
+	it("一時停止したまま非表示になり表示に戻っても、is-paused は付いたまま", async () => {
+		const { plugin, layoutReady, handlers } = await loadPlugin({
+			imageEffect: "slow-zoom",
+		});
+		layoutReady();
+		const container = body.children[0]!;
+		plugin.togglePause();
+
+		await hide(handlers);
+		expect(container.hasClass(CONTAINER_PAUSED_CLASS)).toBe(true);
+
+		await show(handlers);
+		expect(container.hasClass(CONTAINER_PAUSED_CLASS)).toBe(true);
 	});
 
 	it("非表示中に一時停止を解除しても、表示に戻るまでタイマーは動かない", async () => {

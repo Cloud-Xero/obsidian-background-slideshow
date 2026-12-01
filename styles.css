@@ -11,7 +11,7 @@
 	overflow: hidden;
 }
 
-/* ぼかし端のはみ出し補正 scale katmanda: img'nin transform'u zoom animasyonuna ayrıldı */
+/* ぼかし端のはみ出し補正の scale はレイヤー側に掛ける。img の transform は拡大アニメーション専用 */
 .background-slideshow-layer {
 	position: absolute;
 	top: 0;
@@ -118,25 +118,25 @@ body.background-slideshow-active .empty-state {
 		brightness(var(--background-slideshow-brightness, 1));
 }
 
-/* 表示中ゆっくり拡大 (slow zoom). Sadece transform: layout yeniden hesaplanmaz */
+/* 表示中ゆっくり拡大する (slow zoom)。transform だけを動かすのでレイアウトの再計算は起きない */
 @keyframes background-slideshow-zoom {
 	from { transform: scale(1); }
 	to { transform: scale(1.08); }
 }
 
-/* is-zooming her resimde yeniden eklenir, böylece animasyon baştan başlar.
-   forwards: sınıf kalır ve resim büyük kalır; fade-out sırasında scale(1)'e dönmez */
+/* is-zooming は画像ごとに付け直し、アニメーションを最初から始める。
+   forwards: クラスは残り画像は拡大したままになる。フェードアウト中に scale(1) へ戻らない */
 .background-slideshow-image.is-zooming {
 	animation: background-slideshow-zoom
 		var(--background-slideshow-zoom-duration, 60s) linear forwards;
 }
 
-/* 一時停止中 (is-paused) otomatik geçişle birlikte animasyon da durur */
+/* 一時停止・非表示の間 (is-paused) は拡大アニメーションも止まる */
 .background-slideshow-container.is-paused .background-slideshow-image.is-zooming {
 	animation-play-state: paused;
 }
 
-/* OS'ta "hareketi azalt" açıkken efekt uygulanmaz */
+/* OS の「視覚効果を減らす」設定が有効なときは効果を適用しない */
 @media (prefers-reduced-motion: reduce) {
 	.background-slideshow-image.is-zooming {
 		animation: none;
