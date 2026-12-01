@@ -18,6 +18,19 @@ function generatePicsumUrl(): string {
 	return `https://picsum.photos/1920/1080?random=${random}`;
 }
 
+// ランダム画像モードで覚えておく表示済み URL の最大件数
+const RANDOM_HISTORY_LIMIT = 100;
+
+// Fisher-Yates で配列をその場でシャッフルする
+function shuffleInPlace<T>(items: T[]): void {
+	for (let i = items.length - 1; i > 0; i--) {
+		const j = Math.floor(Math.random() * (i + 1));
+		const item = items[i];
+		items[i] = items[j] as T;
+		items[j] = item as T;
+	}
+}
+
 export class Slideshow {
 	private backgroundContainer: HTMLElement | null = null;
 	// 「表示中」と「次」の2枚だけを持ち、切り替えのたびに入れ替える
@@ -30,6 +43,8 @@ export class Slideshow {
 	// 停止・再起動のたびに増やし、古い読み込みの完了を無視するために使う
 	private generation = 0;
 	private timer: number | null = null;
+	// 一時停止中は自動切り替えを止めるが、手動の次へ・前へは使える
+	private paused = false;
 
 	// 設定オブジェクトは読み込み時に差し替わるため、毎回 getter から最新のものを取る
 	constructor(
@@ -110,11 +125,15 @@ export class Slideshow {
 	}
 
 	start(): void {
+		// 一時停止中に再起動しても自動切り替えを再開しないよう、stop() が戻す前に退避する
+		const wasPaused = this.paused;
 		this.stop();
 
 		// 画像が0枚なら、空のコンテナを挿入せずに終える
 		const imageUrls = this.getImageUrls();
 		if (imageUrls.length === 0) return;
+		// シャッフルが有効なら、登録順の一覧を1回だけ並べ替えてから使う
+		if (this.settings.shuffleImages) shuffleInPlace(imageUrls);
 
 		// 入れ物だけは画面の先頭に入れる必要があるため、作ってから prepend する
 		const container = createDiv({ cls: "background-slideshow-container" });
@@ -139,7 +158,9 @@ export class Slideshow {
 		applyImageEffects(this.settings);
 		this.activeLayerIndex = 0;
 		this.currentImageIndex = 0;
-		this.startTimer();
+		// 一時停止中の再起動なら一時停止を維持し、切り替えタイマーは張らない
+		this.paused = wasPaused;
+		if (!wasPaused) this.startTimer();
 	}
 
 	private startTimer() {
@@ -148,53 +169,142 @@ export class Slideshow {
 		}, this.settings.duration * 1000);
 	}
 
-	private async nextSlide() {
-		// 前回の読み込みがまだ終わっていなければ、この回は何もしない
-		if (this.isLoading) return;
+	private stopTimer() {
+		if (this.timer !== null) {
+			window.clearInterval(this.timer);
+			this.timer = null;
+		}
+	}
 
+	// 手動で切り替えたときは、次の自動切り替えまでの時間を数え直す。
+	// 一時停止中は作り直さない
+	private resetTimer() {
+		if (this.paused) return;
+		this.stopTimer();
+		this.startTimer();
+	}
+
+	// 次の画像へ進む。動いていないときは何もしない
+	async nextImage(): Promise<void> {
+		if (!this.isRunning()) return;
+		if (await this.nextSlide()) this.resetTimer();
+	}
+
+	// 前の画像へ戻る。動いていないときは何もしない
+	async previousImage(): Promise<void> {
+		if (!this.isRunning()) return;
+		if (await this.previousSlide()) this.resetTimer();
+	}
+
+	// 自動切り替えだけを止める・再開する。動いていないときは何もしない
+	togglePause(): void {
+		if (!this.isRunning()) return;
+		this.paused = !this.paused;
+		if (this.paused) {
+			this.stopTimer();
+			// 読み込み中の画像が一時停止直後に切り替わらないよう、進行中の読み込みを無効にする
+			this.generation++;
+			this.isLoading = false;
+		} else {
+			this.startTimer();
+		}
+	}
+
+	private isRunning(): boolean {
+		return this.backgroundContainer !== null;
+	}
+
+	private async nextSlide(): Promise<boolean> {
 		const useRandom = this.settings.useRandomImages;
-		if (!useRandom && this.imageUrls.length <= 1) return;
+		if (!useRandom && this.imageUrls.length <= 1) return false;
 
-		const nextImageIndex = useRandom
-			? 0
-			: (this.currentImageIndex + 1) % this.imageUrls.length;
-		const nextUrl = useRandom
-			? generatePicsumUrl()
-			: this.imageUrls[nextImageIndex];
+		if (useRandom) {
+			// 履歴の途中なら履歴内を進み、末尾なら新しい URL を作る
+			if (this.currentImageIndex < this.imageUrls.length - 1) {
+				const index = this.currentImageIndex + 1;
+				return this.switchTo(index, this.imageUrls[index]);
+			}
+			return this.switchTo(null, generatePicsumUrl());
+		}
+
+		const index = (this.currentImageIndex + 1) % this.imageUrls.length;
+		return this.switchTo(index, this.imageUrls[index]);
+	}
+
+	private async previousSlide(): Promise<boolean> {
+		const useRandom = this.settings.useRandomImages;
+		if (!useRandom && this.imageUrls.length <= 1) return false;
+
+		if (useRandom) {
+			// 履歴の先頭ではこれ以上戻れない
+			if (this.currentImageIndex <= 0) return false;
+			const index = this.currentImageIndex - 1;
+			return this.switchTo(index, this.imageUrls[index]);
+		}
+
+		const index =
+			(this.currentImageIndex - 1 + this.imageUrls.length) %
+			this.imageUrls.length;
+		return this.switchTo(index, this.imageUrls[index]);
+	}
+
+	// index は表示する画像の番号。null は履歴に無い新しい URL（ランダム画像）を表す
+	private async switchTo(
+		index: number | null,
+		url: string | undefined,
+	): Promise<boolean> {
+		if (!url) return false;
+		if (!(await this.showImage(url))) return false;
+
+		if (index === null) {
+			// 表示できた URL だけを履歴に足し、上限を超えた分は古い方から捨てる
+			this.imageUrls.push(url);
+			if (this.imageUrls.length > RANDOM_HISTORY_LIMIT) {
+				this.imageUrls.shift();
+			}
+			this.currentImageIndex = this.imageUrls.length - 1;
+		} else {
+			this.currentImageIndex = index;
+		}
+		return true;
+	}
+
+	// 次のレイヤーに読み込んでからフェードで切り替える。切り替えたら true
+	private async showImage(url: string): Promise<boolean> {
+		// 前回の読み込みがまだ終わっていなければ、この回は何もしない
+		if (this.isLoading) return false;
+
 		const nextLayerIndex = 1 - this.activeLayerIndex;
 		const currentLayer = this.layers[this.activeLayerIndex];
 		const nextLayer = this.layers[nextLayerIndex];
 		const img = nextLayer?.querySelector("img");
-		if (!nextUrl || !currentLayer || !nextLayer || !img) return;
+		if (!currentLayer || !nextLayer || !img) return false;
 
 		const generation = this.generation;
 		this.isLoading = true;
-		const loaded = await loadImage(img, nextUrl);
+		const loaded = await loadImage(img, url);
 
 		// 読み込み中に停止・再起動された場合は、古い処理から画面を触らない
-		if (generation !== this.generation) return;
+		if (generation !== this.generation) return false;
 		this.isLoading = false;
 
 		if (!loaded) {
 			// 失敗したらこの回の切り替えは見送り、今の画像を表示し続ける
-			console.warn("[BackgroundSlideshow] Failed to load image:", nextUrl);
-			return;
+			console.warn("[BackgroundSlideshow] Failed to load image:", url);
+			return false;
 		}
 
 		currentLayer.removeClass(LAYER_VISIBLE_CLASS);
 		nextLayer.addClass(LAYER_VISIBLE_CLASS);
 		this.activeLayerIndex = nextLayerIndex;
-		this.currentImageIndex = nextImageIndex;
+		return true;
 	}
 
 	stop(): void {
 		this.generation++;
 		this.isLoading = false;
-
-		if (this.timer !== null) {
-			window.clearInterval(this.timer);
-			this.timer = null;
-		}
+		this.paused = false;
+		this.stopTimer();
 
 		if (this.backgroundContainer) {
 			this.backgroundContainer.remove();

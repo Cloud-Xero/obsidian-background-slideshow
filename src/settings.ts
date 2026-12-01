@@ -27,6 +27,7 @@ export interface BackgroundSlideshowSettings {
 	uiOpacity: number;
 	tabOpacity: number;
 	useRandomImages: boolean;
+	shuffleImages: boolean;
 	imageBlur: number;
 	imageBrightness: number;
 }
@@ -40,6 +41,7 @@ export const DEFAULT_SETTINGS: BackgroundSlideshowSettings = {
 	uiOpacity: 0.85,
 	tabOpacity: 0.85,
 	useRandomImages: true,
+	shuffleImages: false,
 	imageBlur: 0,
 	imageBrightness: 1,
 };
@@ -201,6 +203,12 @@ export class BackgroundSlideshowSettingTab extends PluginSettingTab {
 				],
 			},
 			{
+				name: "Shuffle images",
+				desc: "Play registered images in a shuffled order instead of the listed order",
+				visible: () => !this.plugin.settings.useRandomImages,
+				control: { type: "toggle", key: "shuffleImages" },
+			},
+			{
 				type: "list",
 				heading: "Images",
 				emptyState: "No images added yet.",
@@ -332,6 +340,7 @@ export class BackgroundSlideshowSettingTab extends PluginSettingTab {
 				break;
 			case "duration":
 			case "fadeTime":
+			case "shuffleImages":
 				if (settings.enabled) this.plugin.startSlideshow();
 				break;
 			case "paneOpacity":

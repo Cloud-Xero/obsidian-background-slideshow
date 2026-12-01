@@ -37,6 +37,7 @@ An [Obsidian](https://obsidian.md) plugin that displays background image slidesh
 | Duration (seconds) | How long each image is displayed | 60 |
 | Fade time (seconds) | Duration of fade transition | 5 |
 | Use random images | Use random photos from Lorem Picsum | On |
+| Shuffle images | Play registered images in a shuffled order (manual mode only) | Off |
 | Image blur | Blur applied to the background image in pixels (0–20) | 0 |
 | Image brightness | Brightness of the background image (0–2) | 1 |
 | Pane opacity | Opacity of editor pane backgrounds | 0.85 |
@@ -46,6 +47,9 @@ An [Obsidian](https://obsidian.md) plugin that displays background image slidesh
 ## Commands
 
 - **Toggle background slideshow**: Enable or disable the slideshow
+- **Next image**: Show the next image and restart the display timer
+- **Previous image**: Show the previous image and restart the display timer (in random image mode, goes back through the recently shown images)
+- **Toggle pause**: Pause or resume automatic image switching
 
 ## Feedback
 

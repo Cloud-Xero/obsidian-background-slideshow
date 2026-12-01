@@ -63,6 +63,24 @@ export default class BackgroundSlideshowPlugin extends Plugin {
 				}
 			},
 		});
+
+		this.addCommand({
+			id: "next-image",
+			name: "Next image",
+			callback: () => this.nextImage(),
+		});
+
+		this.addCommand({
+			id: "previous-image",
+			name: "Previous image",
+			callback: () => this.previousImage(),
+		});
+
+		this.addCommand({
+			id: "toggle-pause",
+			name: "Toggle pause",
+			callback: () => this.togglePause(),
+		});
 	}
 
 	onunload() {
@@ -169,6 +187,18 @@ export default class BackgroundSlideshowPlugin extends Plugin {
 
 	stopSlideshow() {
 		this.slideshow.stop();
+	}
+
+	nextImage() {
+		return this.slideshow.nextImage();
+	}
+
+	previousImage() {
+		return this.slideshow.previousImage();
+	}
+
+	togglePause() {
+		this.slideshow.togglePause();
 	}
 
 	applyTransparency() {
