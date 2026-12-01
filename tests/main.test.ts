@@ -331,13 +331,33 @@ describe("getImageUrls", () => {
 		);
 	});
 
-	it("画面サイズが範囲外でも、要求サイズは各辺 320〜5000px に収める", async () => {
+	it("画面が上限を超えるときは、縦横比を保ったまま両辺を縮めて 5000px に収める", async () => {
+		setScreen(3000, 1500, 2);
+		const plugin = createPlugin();
+		await loadWith(plugin, { useRandomImages: true });
+
+		expect(plugin.getImageUrls()[0]).toMatch(
+			/^https:\/\/picsum\.photos\/5000\/2500\?random=\d+$/,
+		);
+	});
+
+	it("画面の片方の辺が下限より小さいときは、縦横比を保ったまま両辺を拡大する", async () => {
+		setScreen(150, 600, 2);
+		const plugin = createPlugin();
+		await loadWith(plugin, { useRandomImages: true });
+
+		expect(plugin.getImageUrls()[0]).toMatch(
+			/^https:\/\/picsum\.photos\/320\/1280\?random=\d+$/,
+		);
+	});
+
+	it("縦横比が極端で上限と下限を両立できないときは、上限の 5000px を優先する", async () => {
 		setScreen(100, 3000, 2);
 		const plugin = createPlugin();
 		await loadWith(plugin, { useRandomImages: true });
 
 		expect(plugin.getImageUrls()[0]).toMatch(
-			/^https:\/\/picsum\.photos\/320\/5000\?random=\d+$/,
+			/^https:\/\/picsum\.photos\/167\/5000\?random=\d+$/,
 		);
 	});
 
@@ -350,10 +370,19 @@ describe("getImageUrls", () => {
 			/^https:\/\/picsum\.photos\/1920\/1080\?random=\d+$/,
 		);
 
-		vi.stubGlobal("innerWidth", Number.NaN);
-		expect(plugin.getImageUrls()[0]).toMatch(
-			/^https:\/\/picsum\.photos\/1920\/1080\?random=\d+$/,
-		);
+		// 値は取れるが数値として成り立たないときもフォールバックする。
+		// 他の値は正常に保ったまま1つずつ悪い値に差し替え、その値のガードを確かめる
+		for (const key of [
+			"innerWidth",
+			"innerHeight",
+			"devicePixelRatio",
+		] as const) {
+			setScreen(1280, 720, 2);
+			vi.stubGlobal(key, Number.NaN);
+			expect(plugin.getImageUrls()[0]).toMatch(
+				/^https:\/\/picsum\.photos\/1920\/1080\?random=\d+$/,
+			);
+		}
 	});
 
 	it("window 自体が無いときも、1920×1080 にフォールバックする", async () => {
