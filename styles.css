@@ -11,7 +11,6 @@
 	overflow: hidden;
 }
 
-/* ぼかし端のはみ出し補正の scale はレイヤー側に掛ける。img の transform は拡大アニメーション専用 */
 .background-slideshow-layer {
 	position: absolute;
 	top: 0;
@@ -19,7 +18,6 @@
 	width: 100%;
 	height: 100%;
 	opacity: 0;
-	transform: scale(var(--background-slideshow-scale, 1));
 }
 
 /* 表示中のレイヤー。付け外しで opacity が変わり、transition でフェードする */
@@ -109,9 +107,15 @@ body.background-slideshow-active .empty-state {
 
 /* Background slideshow image */
 /* ぼかし・明るさは body の CSS 変数から取る。変数が無いときは効果なしの既定値 */
+/*
+ * ぼかしのにじみは画像の端からおよそ blur px 分まで広がるため、
+ * その分だけ画像を四辺からはみ出させて端の透けを隠す。
+ * 画面サイズに依存しないよう、拡大率ではなくぼかし量に比例した張り出しで対応する
+ */
 .background-slideshow-image {
-	width: 100%;
-	height: 100%;
+	width: calc(100% + 2 * var(--background-slideshow-blur, 0px));
+	height: calc(100% + 2 * var(--background-slideshow-blur, 0px));
+	margin: calc(-1 * var(--background-slideshow-blur, 0px));
 	object-fit: cover;
 	object-position: center;
 	filter: blur(var(--background-slideshow-blur, 0px))

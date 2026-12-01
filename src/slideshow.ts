@@ -45,12 +45,19 @@ function picsumSize(): { width: number; height: number } {
 	) {
 		return fallback;
 	}
-	const toEdge = (logical: number) =>
-		Math.min(
-			PICSUM_MAX_EDGE,
-			Math.max(PICSUM_MIN_EDGE, Math.round(logical * devicePixelRatio)),
-		);
-	return { width: toEdge(innerWidth), height: toEdge(innerHeight) };
+	const rawWidth = Math.max(1, Math.round(innerWidth * devicePixelRatio));
+	const rawHeight = Math.max(1, Math.round(innerHeight * devicePixelRatio));
+	// 各辺を独立にクランプすると縦横比が画面とずれ、object-fit: cover で
+	// ずれた分だけ余計にトリミングされる。両辺に共通の倍率を掛けて範囲に収める。
+	// 上限と下限を同時に満たせないほど極端な縦横比では、サービス側の上限を優先する
+	const scale = Math.min(
+		Math.max(1, PICSUM_MIN_EDGE / Math.min(rawWidth, rawHeight)),
+		PICSUM_MAX_EDGE / Math.max(rawWidth, rawHeight),
+	);
+	return {
+		width: Math.round(rawWidth * scale),
+		height: Math.round(rawHeight * scale),
+	};
 }
 
 function generatePicsumUrl(): string {
@@ -175,6 +182,8 @@ export class Slideshow {
 	}
 
 	start(): void {
+		// 一時停止中に再起動しても自動切り替えを再開しないよう、stop() が戻す前に退避する
+		const wasPaused = this.paused;
 		this.stop();
 
 		// 非表示の間は開始だけ覚えておき、コンテナも最初の画像読み込みも
@@ -225,7 +234,9 @@ export class Slideshow {
 
 		this.activeLayerIndex = 0;
 		this.currentImageIndex = 0;
-		this.startTimer();
+		// 一時停止中の再起動なら一時停止を維持し、切り替えタイマーは張らない
+		this.paused = wasPaused;
+		if (!wasPaused) this.startTimer();
 	}
 
 	private startTimer() {
@@ -269,6 +280,9 @@ export class Slideshow {
 		this.updatePausedClass();
 		if (this.paused) {
 			this.stopTimer();
+			// 読み込み中の画像が一時停止直後に切り替わらないよう、進行中の読み込みを無効にする
+			this.generation++;
+			this.isLoading = false;
 		} else if (this.visible) {
 			this.startTimer();
 		}
