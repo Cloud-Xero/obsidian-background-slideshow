@@ -1330,8 +1330,9 @@ describe("フォルダ内の変更追従", () => {
 	const loadPlugin = async (
 		images: Record<string, unknown>[],
 		enabled = true,
+		options: FakeVaultOptions = {},
 	) => {
-		const plugin = createPlugin();
+		const plugin = createPlugin(options);
 		vi.spyOn(plugin, "loadData").mockResolvedValue({
 			useRandomImages: false,
 			enabled,
@@ -1455,6 +1456,44 @@ describe("フォルダ内の変更追従", () => {
 		const { start, vaultOn } = await loadPlugin([
 			{ type: "folder", path: "images", enabled: false },
 		]);
+		const create = handler(vaultOn, "create");
+		if (!create) throw new Error("create ハンドラがありません");
+
+		create(makeFile("images/new.png"));
+		vi.advanceTimersByTime(2000);
+
+		expect(start).not.toHaveBeenCalled();
+	});
+
+	it("現在のテーマで表示対象外のフォルダ内の変更では作り直さない", async () => {
+		const { start, vaultOn } = await loadPlugin(
+			[
+				{ type: "folder", path: "images", enabled: true, theme: "dark" },
+				{ type: "folder", path: "shared", enabled: true, theme: "both" },
+			],
+			true,
+			{ darkMode: false },
+		);
+		const create = handler(vaultOn, "create");
+		if (!create) throw new Error("create ハンドラがありません");
+
+		// ライトテーマ中は theme: "dark" のフォルダは表示対象外
+		create(makeFile("images/new.png"));
+		vi.advanceTimersByTime(2000);
+		expect(start).not.toHaveBeenCalled();
+
+		// 表示対象のフォルダの変更では従来どおり作り直す
+		create(makeFile("shared/new.png"));
+		vi.advanceTimersByTime(1000);
+		expect(start).toHaveBeenCalledTimes(1);
+	});
+
+	it("ダークテーマでは theme が \"light\" のフォルダ内の変更で作り直さない", async () => {
+		const { start, vaultOn } = await loadPlugin(
+			[{ type: "folder", path: "images", enabled: true, theme: "light" }],
+			true,
+			{ darkMode: true },
+		);
 		const create = handler(vaultOn, "create");
 		if (!create) throw new Error("create ハンドラがありません");
 

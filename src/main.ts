@@ -95,8 +95,16 @@ export default class BackgroundSlideshowPlugin extends Plugin {
 	// 指定したフォルダの中身の追加・削除・改名を追い、変わったらスライドショーを作り直す
 	private registerVaultEvents(): void {
 		const restartIfFolderChanged = (paths: string[]) => {
+			// 表示対象のフォルダだけを追う（getImageUrls と同じく現在のテーマで絞る）。
+			// 対象外のフォルダの変更で作り直すと、画像一覧は同じなのに先頭へ戻ってしまう
+			const currentTheme = this.app.isDarkMode() ? "dark" : "light";
 			const folderPaths = this.settings.images
-				.filter((image) => image.enabled && image.type === "folder")
+				.filter(
+					(image) =>
+						image.enabled &&
+						image.type === "folder" &&
+						(image.theme === "both" || image.theme === currentTheme),
+				)
 				.map((image) => image.path);
 			if (folderPaths.length === 0) return;
 			const affected = folderPaths.some((folderPath) =>
