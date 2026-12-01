@@ -132,3 +132,64 @@ describe("README の Vault ファイル一覧の記述", () => {
 		expect(keys.sort()).toEqual(["enabled", "path"]);
 	});
 });
+
+describe("README の Feedback セクションと issue テンプレート", () => {
+	const feedback = section("## Feedback");
+	const repo =
+		"https://github.com/Cloud-Xero/obsidian-background-slideshow";
+
+	it("## Feedback が ## Commands と ## Network use and privacy の間にある", () => {
+		const commands = readme.indexOf("## Commands");
+		const feedbackIndex = readme.indexOf("## Feedback");
+		const network = readme.indexOf("## Network use and privacy");
+		expect(commands).toBeGreaterThanOrEqual(0);
+		expect(feedbackIndex).toBeGreaterThan(commands);
+		expect(network).toBeGreaterThan(feedbackIndex);
+	});
+
+	it("不具合報告・機能要望・blank issue へのリンクがある", () => {
+		expect(feedback).toContain(
+			`${repo}/issues/new?template=bug_report.yml`,
+		);
+		expect(feedback).toContain(
+			`${repo}/issues/new?template=feature_request.yml`,
+		);
+		expect(feedback).toContain(`${repo}/issues/new)`);
+	});
+
+	it("README が参照する issue form が .github/ISSUE_TEMPLATE/ にすべて存在する", () => {
+		const templates = [
+			...feedback.matchAll(/template=([A-Za-z0-9_.-]+)/g),
+		].map((m) => m[1]);
+		expect(templates.sort()).toEqual([
+			"bug_report.yml",
+			"feature_request.yml",
+		]);
+		for (const template of templates) {
+			const path = `.github/ISSUE_TEMPLATE/${template}`;
+			expect(
+				existsSync(new URL(`../${path}`, import.meta.url)),
+				`issue form が存在しない: ${path}`,
+			).toBe(true);
+		}
+	});
+
+	it("各 issue form が name と body を持ち、期待するラベルが付く", () => {
+		// labels は flow 形式（["bug", "triage"]）とスカラ形式（bug）の両方があり得る
+		const labelsOf = (path: string): string[] => {
+			const m = read(path).match(/^labels:\s*(?:\[(.*)\]|(.*))$/m);
+			return (m?.[1] ?? m?.[2] ?? "")
+				.split(",")
+				.map((s) => s.trim().replace(/^["']+|["']+$/g, ""))
+				.filter((s) => s.length > 0);
+		};
+		const bug = ".github/ISSUE_TEMPLATE/bug_report.yml";
+		const feature = ".github/ISSUE_TEMPLATE/feature_request.yml";
+		for (const path of [bug, feature]) {
+			expect(read(path)).toMatch(/^name: /m);
+			expect(read(path)).toMatch(/^body:/m);
+		}
+		expect(labelsOf(bug)).toEqual(["bug"]);
+		expect(labelsOf(feature)).toEqual(["enhancement"]);
+	});
+});
