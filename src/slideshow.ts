@@ -79,11 +79,33 @@ function shuffleInPlace<T>(items: T[]): void {
 	}
 }
 
+// 開いている全ウィンドウの document を集める。ポップアウト内の leaf は
+// WorkspaceWindow をコンテナとして返すため、leaf 経由で各ウィンドウの
+// doc が取れる。leaf が1つも取れないときは activeDocument にフォールバックする
+export function collectWorkspaceDocuments(app: App): Document[] {
+	const docs = new Set<Document>();
+	app.workspace.iterateAllLeaves((leaf) => {
+		const doc = leaf.getContainer()?.doc;
+		if (doc) docs.add(doc);
+	});
+	if (docs.size === 0 && typeof activeDocument !== "undefined") {
+		docs.add(activeDocument);
+	}
+	return [...docs];
+}
+
+// 添付している document ごとの表示状態。コンテナと2枚のレイヤー、
+// どちらのレイヤーを表示しているかを持つ
+interface AttachedDocument {
+	container: HTMLElement;
+	layers: HTMLElement[];
+	activeLayerIndex: number;
+}
+
 export class Slideshow {
-	private backgroundContainer: HTMLElement | null = null;
-	// 「表示中」と「次」の2枚だけを持ち、切り替えのたびに入れ替える
-	private layers: HTMLElement[] = [];
-	private activeLayerIndex = 0;
+	// 背景を表示している document とその表示状態。
+	// メインウィンドウに加えてポップアウトウィンドウにも同じ画像を出す
+	private readonly attached = new Map<Document, AttachedDocument>();
 	// 表示中の画像の番号（レイヤーとは別に管理する）
 	private imageUrls: string[] = [];
 	private currentImageIndex = 0;
@@ -199,10 +221,33 @@ export class Slideshow {
 		// シャッフルが有効なら、登録順の一覧を1回だけ並べ替えてから使う
 		if (this.settings.shuffleImages) shuffleInPlace(imageUrls);
 
+		this.imageUrls = imageUrls;
+		this.currentImageIndex = 0;
+		// 一時停止中の再起動なら一時停止を維持する。attachDocument が新しい
+		// コンテナに is-paused を付けられるよう、attach より先に paused を戻す
+		this.paused = wasPaused;
+
+		// 開いている全ウィンドウに背景を付ける。あとから開くポップアウトは
+		// window-open イベントで attachDocument が呼ばれて追いつく
+		for (const doc of collectWorkspaceDocuments(this.app)) {
+			this.attachDocument(doc);
+		}
+
+		// 一時停止を維持したときは切り替えタイマーを張らない
+		if (!wasPaused) this.startTimer();
+	}
+
+	// スライドショーの表示をその document にも付ける。実行中に呼ぶと、
+	// 今表示している画像から同期する。停止中や既に添付済みなら何もしない
+	attachDocument(doc: Document): void {
+		if (this.attached.has(doc) || !doc.body) return;
+		if (this.imageUrls.length === 0) return;
+
 		// 入れ物だけは画面の先頭に入れる必要があるため、作ってから prepend する
-		const container = createDiv({ cls: "background-slideshow-container" });
-		document.body.prepend(container);
-		this.backgroundContainer = container;
+		const container = doc.body.createDiv({
+			cls: "background-slideshow-container",
+		});
+		doc.body.prepend(container);
 
 		// slow-zoom: アニメーション時間 = 画像の表示時間 + フェード時間
 		if (this.settings.imageEffect === "slow-zoom") {
@@ -210,33 +255,53 @@ export class Slideshow {
 				"--background-slideshow-zoom-duration": `${this.settings.duration + this.settings.fadeTime}s`,
 			});
 		}
+		container.toggleClass(
+			CONTAINER_PAUSED_CLASS,
+			this.paused || !this.visible,
+		);
 
-		this.imageUrls = imageUrls;
-
-		this.layers = [0, 1].map((index) => {
-			const layer = container.createDiv({ cls: "background-slideshow-layer" });
-
-			const img = layer.createEl("img", { cls: "background-slideshow-image" });
-			// 起動時に読み込むのは表示する1枚目だけ
-			if (index === 0 && imageUrls[0]) img.src = imageUrls[0];
-
-			layer.toggleClass(LAYER_VISIBLE_CLASS, index === 0);
+		const layers = [0, 1].map(() => {
+			const layer = container.createDiv({
+				cls: "background-slideshow-layer",
+			});
+			layer.createEl("img", { cls: "background-slideshow-image" });
 			layer.style.transition = `opacity ${this.settings.fadeTime}s ease-in-out`;
 			return layer;
 		});
 
-		applyTransparency(this.settings);
-		applyImageEffects(this.settings);
+		this.attached.set(doc, { container, layers, activeLayerIndex: 0 });
 
-		// 最初の画像も効果付きで始める
-		const firstImg = this.layers[0]?.querySelector("img");
-		if (firstImg) this.applyZoomClass(firstImg);
+		// 今表示している画像を、新しく作った表示レイヤーに設定する
+		const img = layers[0]?.querySelector("img");
+		const currentUrl = this.imageUrls[this.currentImageIndex];
+		if (img && currentUrl) {
+			img.src = currentUrl;
+			this.applyZoomClass(img);
+		}
+		layers[0]?.addClass(LAYER_VISIBLE_CLASS);
 
-		this.activeLayerIndex = 0;
-		this.currentImageIndex = 0;
-		// 一時停止中の再起動なら一時停止を維持し、切り替えタイマーは張らない
-		this.paused = wasPaused;
-		if (!wasPaused) this.startTimer();
+		applyTransparency(doc, this.settings);
+		applyImageEffects(doc, this.settings);
+	}
+
+	// 表示をその document から外す。ウィンドウが閉じたときと停止時に呼ぶ
+	detachDocument(doc: Document): void {
+		const state = this.attached.get(doc);
+		if (!state) return;
+		// 参照を残さないよう先に Map から外してから DOM を片付ける
+		this.attached.delete(doc);
+		state.container.remove();
+		// 閉じかけのウィンドウでは body が取れないことがある
+		if (doc.body) {
+			removeTransparency(doc);
+			removeImageEffects(doc);
+		}
+	}
+
+	// 添付している document の一覧。透過や画像効果を全ウィンドウに
+	// 再適用するときに使う
+	getAttachedDocuments(): Document[] {
+		return [...this.attached.keys()];
 	}
 
 	private startTimer() {
@@ -307,16 +372,18 @@ export class Slideshow {
 	}
 
 	private isRunning(): boolean {
-		return this.backgroundContainer !== null;
+		return this.attached.size > 0;
 	}
 
 	// 手動の一時停止か非表示のどちらかならコンテナに is-paused を付け、
 	// CSS の拡大アニメーションも止める。両方解けたら外す
 	private updatePausedClass(): void {
-		this.backgroundContainer?.toggleClass(
-			CONTAINER_PAUSED_CLASS,
-			this.paused || !this.visible,
-		);
+		for (const { container } of this.attached.values()) {
+			container.toggleClass(
+				CONTAINER_PAUSED_CLASS,
+				this.paused || !this.visible,
+			);
+		}
 	}
 
 	private async nextSlide(): Promise<boolean> {
@@ -381,43 +448,59 @@ export class Slideshow {
 		return true;
 	}
 
-	// 次のレイヤーに読み込んでからフェードで切り替える。切り替えたら true
+	// 次のレイヤーに読み込んでからフェードで切り替える。添付している全 document に
+	// 同じ URL を読み込ませ、読み込めた document だけ切り替える。切り替えたら true
 	private async showImage(url: string): Promise<boolean> {
 		// 前回の読み込みがまだ終わっていなければ、この回は何もしない
 		if (this.isLoading) return false;
-
-		const nextLayerIndex = 1 - this.activeLayerIndex;
-		const currentLayer = this.layers[this.activeLayerIndex];
-		const nextLayer = this.layers[nextLayerIndex];
-		const img = nextLayer?.querySelector("img");
-		if (!currentLayer || !nextLayer || !img) return false;
+		if (this.attached.size === 0) return false;
 
 		const generation = this.generation;
 		this.isLoading = true;
-		const loaded = await loadImage(img, url);
+		// 同じ URL を各ウィンドウに並列で読み込ませる。同じ URL のため
+		// 2回目以降はブラウザのキャッシュが効く
+		const results = await Promise.all(
+			[...this.attached.values()].map(async (state) => {
+				const nextLayerIndex = 1 - state.activeLayerIndex;
+				const img = state.layers[nextLayerIndex]?.querySelector("img");
+				const loaded = img ? await loadImage(img, url) : false;
+				return { state, nextLayerIndex, img, loaded };
+			}),
+		);
 
 		// 読み込み中に停止・再起動された場合は、古い処理から画面を触らない
 		if (generation !== this.generation) return false;
 		this.isLoading = false;
 
-		if (!loaded) {
-			// 失敗したらこの回の切り替えは見送り、今の画像を表示し続ける
-			console.warn("[BackgroundSlideshow] Failed to load image:", url);
-			return false;
+		let switched = false;
+		for (const { state, nextLayerIndex, img, loaded } of results) {
+			// 読み込めなかった document は今の画像を表示し続ける。
+			// 次の切り替えで新しい URL を読み込むので自然に同期し直す
+			if (!loaded || !img) continue;
+			const currentLayer = state.layers[state.activeLayerIndex];
+			const nextLayer = state.layers[nextLayerIndex];
+			if (!currentLayer || !nextLayer) continue;
+			currentLayer.removeClass(LAYER_VISIBLE_CLASS);
+			nextLayer.addClass(LAYER_VISIBLE_CLASS);
+			this.applyZoomClass(img);
+			state.activeLayerIndex = nextLayerIndex;
+			switched = true;
 		}
-
-		currentLayer.removeClass(LAYER_VISIBLE_CLASS);
-		nextLayer.addClass(LAYER_VISIBLE_CLASS);
-		this.applyZoomClass(img);
-		this.activeLayerIndex = nextLayerIndex;
-		return true;
+		if (!switched) {
+			// どのウィンドウでも読み込めなかったらこの回は見送る
+			console.warn("[BackgroundSlideshow] Failed to load image:", url);
+		}
+		return switched;
 	}
 
 	// 表示中の画像の拡大アニメーションを最初からやり直す。
 	// 画像が1枚だけで切り替えが起きないときに、タイマーの周期から呼ぶ
 	private restartActiveImageZoom(): void {
-		const img = this.layers[this.activeLayerIndex]?.querySelector("img");
-		if (img) this.applyZoomClass(img);
+		for (const state of this.attached.values()) {
+			const img =
+				state.layers[state.activeLayerIndex]?.querySelector("img");
+			if (img) this.applyZoomClass(img);
+		}
 	}
 
 	// slow-zoom が有効ならクラスを外して付け直し、reflow でアニメーションを
@@ -437,14 +520,11 @@ export class Slideshow {
 		this.pendingStart = false;
 		this.stopTimer();
 
-		if (this.backgroundContainer) {
-			this.backgroundContainer.remove();
-			this.backgroundContainer = null;
+		// 添付している全ウィンドウから背景と透過を外す
+		for (const doc of [...this.attached.keys()]) {
+			this.detachDocument(doc);
 		}
 
-		this.layers = [];
 		this.imageUrls = [];
-		removeTransparency();
-		removeImageEffects();
 	}
 }

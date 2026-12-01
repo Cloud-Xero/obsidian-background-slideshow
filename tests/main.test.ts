@@ -43,6 +43,8 @@ interface FakeVaultOptions {
 	throwOnFolder?: string[];
 	// 現在のテーマ。テストから app.darkMode を書き換えて切り替えられる
 	darkMode?: boolean;
+	// 開いているウィンドウの document。省略時は stubDom が作ったものを使う
+	docs?: FakeDocument[];
 }
 
 const createPlugin = (options: FakeVaultOptions = {}) => {
@@ -69,6 +71,13 @@ const createPlugin = (options: FakeVaultOptions = {}) => {
 		workspace: {
 			on: vi.fn(() => ({})),
 			onLayoutReady: vi.fn(),
+			// ポップアウトを含む全ウィンドウの leaf を列挙する。
+			// getContainer() は各 leaf が属するウィンドウを返し、doc を持つ
+			iterateAllLeaves: (cb: (leaf: unknown) => void) => {
+				for (const doc of options.docs ?? stubbedDocs) {
+					cb({ getContainer: () => ({ doc }) });
+				}
+			},
 		},
 	} as unknown as App;
 	// Obsidian の App.isDarkMode と同じく、今のテーマを返す
@@ -789,12 +798,18 @@ class FakeElement {
 	style: Record<string, string> = {};
 	children: FakeElement[] = [];
 	removed = false;
+	parent: FakeElement | null = null;
 	constructor(public tagName: string) {}
 	appendChild(child: FakeElement) {
+		child.parent = this;
 		this.children.push(child);
 		return child;
 	}
 	prepend(child: FakeElement) {
+		// すでに子にある要素は実際の DOM と同じく先頭へ移す
+		const index = this.children.indexOf(child);
+		if (index >= 0) this.children.splice(index, 1);
+		child.parent = this;
 		this.children.unshift(child);
 	}
 	// Obsidian の createEl / createDiv と同じく、作った要素を親の末尾に追加する
@@ -806,6 +821,13 @@ class FakeElement {
 	}
 	remove() {
 		this.removed = true;
+		// 実際の DOM と同じく親からも外す
+		const parent = this.parent;
+		if (parent) {
+			const index = parent.children.indexOf(this);
+			if (index >= 0) parent.children.splice(index, 1);
+		}
+		this.parent = null;
 	}
 	hasClass(cls: string): boolean {
 		return this.className.split(" ").includes(cls);
@@ -843,21 +865,68 @@ function newFakeElement(tag: string, opts?: { cls?: string }): FakeElement {
 	return el;
 }
 
-// document.hidden / document.hasFocus() をテストから切り替えるための状態
-const viewState = { hidden: false, focused: true };
+// 各ウィンドウの document の簡易版。body と可視性の状態、
+// main.ts が張るイベントリスナーの記録だけを持つ
+class FakeDocument {
+	hidden = false;
+	focused = true;
+	readonly listeners: { type: string; cb: () => void }[] = [];
+	readonly winListeners: { type: string; cb: () => void }[] = [];
 
-// document.body と、Obsidian のグローバル createDiv を差し替える
-function stubDom(body: FakeElement) {
-	vi.stubGlobal("document", {
-		body,
-		get hidden() {
-			return viewState.hidden;
+	constructor(public body: FakeElement) {}
+
+	readonly defaultView = {
+		addEventListener: (type: string, cb: () => void) => {
+			this.winListeners.push({ type, cb });
 		},
-		hasFocus: () => viewState.focused,
-	});
+		removeEventListener: (type: string, cb: () => void) => {
+			const index = this.winListeners.findIndex(
+				(l) => l.type === type && l.cb === cb,
+			);
+			if (index >= 0) this.winListeners.splice(index, 1);
+		},
+		// テストが差し替えたグローバルの getComputedStyle に委譲する
+		getComputedStyle: (el: Element) =>
+			typeof getComputedStyle === "function"
+				? getComputedStyle(el)
+				: ({ backgroundColor: "" } as CSSStyleDeclaration),
+	};
+
+	addEventListener(type: string, cb: () => void) {
+		this.listeners.push({ type, cb });
+	}
+	removeEventListener(type: string, cb: () => void) {
+		const index = this.listeners.findIndex(
+			(l) => l.type === type && l.cb === cb,
+		);
+		if (index >= 0) this.listeners.splice(index, 1);
+	}
+	hasFocus(): boolean {
+		return this.focused;
+	}
+	// テストからイベントを発生させる
+	fire(type: string) {
+		for (const l of [...this.listeners]) if (l.type === type) l.cb();
+	}
+	fireWindow(type: string) {
+		for (const l of [...this.winListeners]) if (l.type === type) l.cb();
+	}
+}
+
+// 起きているウィンドウの document。stubDom がメインウィンドウ分を作り、
+// テストで push するとポップアウトウィンドウを足せる。
+// createPlugin の workspace.iterateAllLeaves がこの一覧を leaf として返す
+let stubbedDocs: FakeDocument[] = [];
+
+// メインウィンドウ相当の document を body 付きで作る。
+// Obsidian のグローバル createDiv も差し替える
+function stubDom(body: FakeElement): FakeDocument {
+	const doc = new FakeDocument(body);
+	stubbedDocs = [doc];
 	vi.stubGlobal("createDiv", (opts?: { cls?: string }) =>
 		newFakeElement("div", opts),
 	);
+	return doc;
 }
 
 // 画面の大きさと画素密度を差し替える。テストでは window が globalThis を
@@ -868,19 +937,11 @@ const setScreen = (width: number, height: number, ratio: number) => {
 	vi.stubGlobal("devicePixelRatio", ratio);
 };
 
-// document / window はテスト環境に存在しないため、onload の registerDomEvent に
-// 渡せるよう全テストに最小限のものを用意する。DOM を使う describe では
-// stubDom が document を body 付きのものに置き換える
+// window はテスト環境に存在しないため、タイマーや画面サイズの参照用に
+// 全テストへ最小限のものを用意する。DOM を使う describe では
+// stubDom がメインウィンドウの document を body 付きで作る
 beforeEach(() => {
-	viewState.hidden = false;
-	viewState.focused = true;
-	vi.stubGlobal("document", {
-		body: undefined,
-		get hidden() {
-			return viewState.hidden;
-		},
-		hasFocus: () => viewState.focused,
-	});
+	stubbedDocs = [];
 	vi.stubGlobal("window", globalThis);
 });
 
@@ -897,7 +958,6 @@ describe("スライドの切り替え", () => {
 	const DURATION_SECONDS = 10;
 	let body: FakeElement & {
 		classList: { add: () => void; remove: () => void };
-		createDiv: () => FakeElement;
 	};
 	let loads: Deferred[];
 	let bodyVars: Map<string, string>;
@@ -907,7 +967,8 @@ describe("スライドの切り替え", () => {
 		bodyVars = new Map();
 		body = Object.assign(new FakeElement("body"), {
 			classList: { add: () => {}, remove: () => {} },
-			createDiv: () => new FakeElement("div"),
+			// createDiv は FakeElement 既定（子に追加する）を使う。
+			// コンテナの挿入と透過色の一時要素の両方がこれを通る
 		});
 		body.style = Object.assign(body.style, {
 			setProperty: (n: string, v: string) => {
@@ -963,9 +1024,8 @@ describe("スライドの切り替え", () => {
 	};
 	const settle = async (index: number, ok: boolean) => {
 		loads[index]!.resolve(ok);
-		// await の続きを実行させる
-		await Promise.resolve();
-		await Promise.resolve();
+		// Promise.all の先にある切り替え処理まで、await の続きを実行させる
+		for (let i = 0; i < 10; i++) await Promise.resolve();
 	};
 
 	const urlImages = [
@@ -1217,7 +1277,8 @@ describe("画像効果 (slow zoom)", () => {
 		vi.useFakeTimers();
 		body = Object.assign(new FakeElement("body"), {
 			classList: { add: () => {}, remove: () => {} },
-			createDiv: () => new FakeElement("div"),
+			// createDiv は FakeElement 既定（子に追加する）を使う。
+			// コンテナの挿入と透過色の一時要素の両方がこれを通る
 		});
 		body.style = Object.assign(body.style, {
 			setProperty: () => {},
@@ -1271,8 +1332,8 @@ describe("画像効果 (slow zoom)", () => {
 	};
 	const settle = async (index: number, ok: boolean) => {
 		loads[index]!.resolve(ok);
-		await Promise.resolve();
-		await Promise.resolve();
+		// Promise.all の先にある切り替え処理まで、await の続きを実行させる
+		for (let i = 0; i < 10; i++) await Promise.resolve();
 	};
 
 	it("既定の効果 \"none\" ではクラスも時間変数も付かない", async () => {
@@ -1352,7 +1413,6 @@ describe("css-change によるテーマ追従", () => {
 			remove: (cls: string) => void;
 			contains: (cls: string) => boolean;
 		};
-		createDiv: () => FakeElement;
 	};
 
 	beforeEach(() => {
@@ -1364,7 +1424,8 @@ describe("css-change によるテーマ追従", () => {
 				remove: (cls: string) => classes.delete(cls),
 				contains: (cls: string) => classes.has(cls),
 			},
-			createDiv: () => new FakeElement("div"),
+			// createDiv は FakeElement 既定（子に追加する）を使う。
+			// コンテナの挿入と透過色の一時要素の両方がこれを通る
 		});
 		body.style = Object.assign(body.style, {
 			setProperty: () => {},
@@ -1562,7 +1623,8 @@ describe("透過用 CSS 変数の後片付け", () => {
 				remove: (cls: string) => classes.delete(cls),
 				contains: (cls: string) => classes.has(cls),
 			},
-			createDiv: () => new FakeElement("div"),
+			// createDiv は FakeElement 既定（子に追加する）を使う。
+			// コンテナの挿入と透過色の一時要素の両方がこれを通る
 		});
 		body.style = Object.assign(body.style, {
 			setProperty: (name: string, value: string) => vars.set(name, value),
@@ -1897,7 +1959,8 @@ describe("次へ・前へ・一時停止とシャッフル", () => {
 		vi.useFakeTimers();
 		body = Object.assign(new FakeElement("body"), {
 			classList: { add: () => {}, remove: () => {} },
-			createDiv: () => new FakeElement("div"),
+			// createDiv は FakeElement 既定（子に追加する）を使う。
+			// コンテナの挿入と透過色の一時要素の両方がこれを通る
 		});
 		body.style = Object.assign(body.style, {
 			setProperty: () => {},
@@ -1948,8 +2011,8 @@ describe("次へ・前へ・一時停止とシャッフル", () => {
 	};
 	const settle = async (index: number, ok: boolean) => {
 		loads[index]!.resolve(ok);
-		await Promise.resolve();
-		await Promise.resolve();
+		// Promise.all の先にある切り替え処理まで、await の続きを実行させる
+		for (let i = 0; i < 10; i++) await Promise.resolve();
 	};
 
 	const urlImages = [
@@ -2339,19 +2402,21 @@ describe("画面が見えていない間の停止と再開", () => {
 	// main.ts が可視性ハンドラに使っている debounce の待ち時間
 	const VISIBILITY_DEBOUNCE_MS = 100;
 	let body: FakeElement;
+	let doc: FakeDocument;
 	let loads: Deferred[];
 
 	beforeEach(() => {
 		vi.useFakeTimers();
 		body = Object.assign(new FakeElement("body"), {
 			classList: { add: () => {}, remove: () => {} },
-			createDiv: () => new FakeElement("div"),
+			// createDiv は FakeElement 既定（子に追加する）を使う。
+			// コンテナの挿入と透過色の一時要素の両方がこれを通る
 		});
 		body.style = Object.assign(body.style, {
 			setProperty: () => {},
 			removeProperty: () => {},
 		});
-		stubDom(body);
+		doc = stubDom(body);
 		vi.stubGlobal("window", globalThis);
 		vi.stubGlobal("getComputedStyle", () => ({
 			backgroundColor: "rgb(1, 2, 3)",
@@ -2379,8 +2444,8 @@ describe("画面が見えていない間の停止と再開", () => {
 		{ path: "https://example.com/c.jpg", enabled: true },
 	];
 
-	// onload を実行し、registerDomEvent に渡されたハンドラと
-	// レイアウト完了のコールバックを取り出す
+	// onload を実行し、レイアウト完了のコールバックを取り出す。
+	// 可視性イベントは doc / doc.defaultView に張られたリスナーから発火させる
 	const loadPlugin = async (data: Record<string, unknown> = {}) => {
 		const plugin = createPlugin();
 		vi.spyOn(plugin, "loadData").mockResolvedValue({
@@ -2389,7 +2454,6 @@ describe("画面が見えていない間の停止と再開", () => {
 			images: urlImages,
 			...data,
 		});
-		const registerDomEvent = vi.spyOn(plugin, "registerDomEvent");
 		await plugin.onload();
 		const { workspace } = plugin.app as unknown as {
 			workspace: { onLayoutReady: Mock };
@@ -2397,17 +2461,8 @@ describe("画面が見えていない間の停止と再開", () => {
 		const onLayoutReady = workspace.onLayoutReady.mock.calls[0]?.[0] as
 			| (() => void)
 			| undefined;
-		const handlers = registerDomEvent.mock.calls.map(
-			([target, type, cb]) => ({
-				target,
-				type: String(type),
-				cb: cb as () => void,
-			}),
-		);
 		return {
 			plugin,
-			registerDomEvent,
-			handlers,
 			layoutReady: () => onLayoutReady?.(),
 		};
 	};
@@ -2421,46 +2476,38 @@ describe("画面が見えていない間の停止と再開", () => {
 	};
 	const settle = async (index: number, ok: boolean) => {
 		loads[index]!.resolve(ok);
-		await Promise.resolve();
-		await Promise.resolve();
+		// Promise.all の先にある切り替え処理まで、await の続きを実行させる
+		for (let i = 0; i < 10; i++) await Promise.resolve();
 	};
 
-	// 可視性イベントを発生させ、debounce の待ち時間を進めてハンドラを実行する
-	const fire = async (
-		handlers: { type: string; cb: () => void }[],
-		type: string,
-	) => {
-		for (const h of handlers.filter((h) => h.type === type)) h.cb();
+	// イベントを発生させ、debounce の待ち時間を進めてハンドラを実行する。
+	// blur / focus はウィンドウ側のリスナーに届く
+	const fire = async (type: string, onWindow = false) => {
+		if (onWindow) doc.fireWindow(type);
+		else doc.fire(type);
 		await vi.advanceTimersByTimeAsync(VISIBILITY_DEBOUNCE_MS + 50);
 	};
 
-	const hide = (handlers: { type: string; cb: () => void }[]) => {
-		viewState.hidden = true;
-		return fire(handlers, "visibilitychange");
+	const hide = () => {
+		doc.hidden = true;
+		return fire("visibilitychange");
 	};
-	const show = (handlers: { type: string; cb: () => void }[]) => {
-		viewState.hidden = false;
-		return fire(handlers, "visibilitychange");
+	const show = () => {
+		doc.hidden = false;
+		return fire("visibilitychange");
 	};
 
-	it("visibilitychange・blur・focus を registerDomEvent で登録する", async () => {
-		const { registerDomEvent } = await loadPlugin();
+	it("visibilitychange を document に、blur・focus をそのウィンドウに登録する", async () => {
+		await loadPlugin();
 
-		const calls = registerDomEvent.mock.calls.map(([target, type]) => [
-			(target as unknown) === document ? "document" : "window",
-			String(type),
-		]);
-		expect(calls).toEqual(
-			expect.arrayContaining([
-				["document", "visibilitychange"],
-				["window", "blur"],
-				["window", "focus"],
-			]),
+		expect(doc.listeners.map((l) => l.type)).toEqual(["visibilitychange"]);
+		expect(doc.winListeners.map((l) => l.type)).toEqual(
+			expect.arrayContaining(["blur", "focus"]),
 		);
 	});
 
 	it("非表示になるとタイマーが止まり、表示に戻ると新しく数え直して再開する", async () => {
-		const { layoutReady, handlers } = await loadPlugin();
+		const { layoutReady } = await loadPlugin();
 		layoutReady();
 		const container = body.children[0]!;
 
@@ -2468,11 +2515,11 @@ describe("画面が見えていない間の停止と再開", () => {
 		expect(loads).toHaveLength(1);
 		await settle(0, true);
 
-		await hide(handlers);
+		await hide();
 		await vi.advanceTimersByTimeAsync(DURATION_SECONDS * 3000);
 		expect(loads).toHaveLength(1);
 
-		await show(handlers);
+		await show();
 		// タイマーは数え直されるので、戻った直後には切り替わらない
 		await vi.advanceTimersByTimeAsync(DURATION_SECONDS * 1000 - 100);
 		expect(loads).toHaveLength(1);
@@ -2485,29 +2532,29 @@ describe("画面が見えていない間の停止と再開", () => {
 	});
 
 	it("フォーカスが外れても非表示とみなし、フォーカスが戻ると再開する", async () => {
-		const { layoutReady, handlers } = await loadPlugin();
+		const { layoutReady } = await loadPlugin();
 		layoutReady();
 
-		viewState.focused = false;
-		await fire(handlers, "blur");
+		doc.focused = false;
+		await fire("blur", true);
 		await vi.advanceTimersByTimeAsync(DURATION_SECONDS * 3000);
 		expect(loads).toHaveLength(0);
 
-		viewState.focused = true;
-		await fire(handlers, "focus");
+		doc.focused = true;
+		await fire("focus", true);
 		await tick();
 		expect(loads).toHaveLength(1);
 	});
 
 	it("非表示中の開始はコンテナを作らず、表示に戻るまで最初の画像も読み込まない", async () => {
-		viewState.hidden = true;
-		const { layoutReady, handlers } = await loadPlugin();
+		doc.hidden = true;
+		const { layoutReady } = await loadPlugin();
 		layoutReady();
 
 		expect(body.children).toHaveLength(0);
 		expect(loads).toHaveLength(0);
 
-		await show(handlers);
+		await show();
 
 		expect(body.children).toHaveLength(1);
 		expect(
@@ -2516,12 +2563,12 @@ describe("画面が見えていない間の停止と再開", () => {
 	});
 
 	it("非表示中に停止してから表示へ戻っても、スライドショーは再開しない", async () => {
-		viewState.hidden = true;
-		const { plugin, layoutReady, handlers } = await loadPlugin();
+		doc.hidden = true;
+		const { plugin, layoutReady } = await loadPlugin();
 		layoutReady();
 		plugin.stopSlideshow();
 
-		await show(handlers);
+		await show();
 
 		expect(body.children).toHaveLength(0);
 		await vi.advanceTimersByTimeAsync(DURATION_SECONDS * 2000);
@@ -2529,19 +2576,19 @@ describe("画面が見えていない間の停止と再開", () => {
 	});
 
 	it("一時停止したまま非表示になり表示に戻っても、タイマーは再開しない", async () => {
-		const { plugin, layoutReady, handlers } = await loadPlugin();
+		const { plugin, layoutReady } = await loadPlugin();
 		layoutReady();
 		plugin.togglePause();
 
-		await hide(handlers);
-		await show(handlers);
+		await hide();
+		await show();
 		await vi.advanceTimersByTimeAsync(DURATION_SECONDS * 3000);
 
 		expect(loads).toHaveLength(0);
 	});
 
 	it("非表示の間はコンテナに is-paused が付き、拡大アニメーションも止まる", async () => {
-		const { layoutReady, handlers } = await loadPlugin({
+		const { layoutReady } = await loadPlugin({
 			imageEffect: "slow-zoom",
 		});
 		layoutReady();
@@ -2549,58 +2596,58 @@ describe("画面が見えていない間の停止と再開", () => {
 
 		expect(container.hasClass(CONTAINER_PAUSED_CLASS)).toBe(false);
 
-		await hide(handlers);
+		await hide();
 		expect(container.hasClass(CONTAINER_PAUSED_CLASS)).toBe(true);
 
-		await show(handlers);
+		await show();
 		expect(container.hasClass(CONTAINER_PAUSED_CLASS)).toBe(false);
 	});
 
 	it("一時停止したまま非表示になり表示に戻っても、is-paused は付いたまま", async () => {
-		const { plugin, layoutReady, handlers } = await loadPlugin({
+		const { plugin, layoutReady } = await loadPlugin({
 			imageEffect: "slow-zoom",
 		});
 		layoutReady();
 		const container = body.children[0]!;
 		plugin.togglePause();
 
-		await hide(handlers);
+		await hide();
 		expect(container.hasClass(CONTAINER_PAUSED_CLASS)).toBe(true);
 
-		await show(handlers);
+		await show();
 		expect(container.hasClass(CONTAINER_PAUSED_CLASS)).toBe(true);
 	});
 
 	it("非表示中に一時停止を解除しても、表示に戻るまでタイマーは動かない", async () => {
-		const { plugin, layoutReady, handlers } = await loadPlugin();
+		const { plugin, layoutReady } = await loadPlugin();
 		layoutReady();
 
-		await hide(handlers);
+		await hide();
 		plugin.togglePause();
-		await show(handlers);
+		await show();
 		await vi.advanceTimersByTimeAsync(DURATION_SECONDS * 3000);
 		expect(loads).toHaveLength(0);
 
 		// もう一度隠して解除すると、表示に戻ってからタイマーが動く
-		await hide(handlers);
+		await hide();
 		plugin.togglePause();
 		await vi.advanceTimersByTimeAsync(DURATION_SECONDS * 3000);
 		expect(loads).toHaveLength(0);
 
-		await show(handlers);
+		await show();
 		await tick();
 		expect(loads).toHaveLength(1);
 	});
 
 	it("読み込み中に非表示になってもその読み込みは完了するが、新しい読み込みは起きない", async () => {
-		const { layoutReady, handlers } = await loadPlugin();
+		const { layoutReady } = await loadPlugin();
 		layoutReady();
 		const container = body.children[0]!;
 
 		await tick();
 		expect(loads).toHaveLength(1);
 
-		await hide(handlers);
+		await hide();
 		await settle(0, true);
 		expect(visible(container)).toEqual([false, true]);
 
@@ -2609,10 +2656,10 @@ describe("画面が見えていない間の停止と再開", () => {
 	});
 
 	it("非表示の間は次へ・前へによる切り替えも行わない", async () => {
-		const { plugin, layoutReady, handlers } = await loadPlugin();
+		const { plugin, layoutReady } = await loadPlugin();
 		layoutReady();
 
-		await hide(handlers);
+		await hide();
 		await plugin.nextImage();
 		await plugin.previousImage();
 
@@ -2620,23 +2667,287 @@ describe("画面が見えていない間の停止と再開", () => {
 	});
 
 	it("onunload で待ち中の可視性ハンドラはキャンセルされ、あとから実行されない", async () => {
-		viewState.hidden = true;
-		const { plugin, layoutReady, handlers } = await loadPlugin();
+		doc.hidden = true;
+		const { plugin, layoutReady } = await loadPlugin();
 		layoutReady();
 		expect(body.children).toHaveLength(0);
 
 		// 表示に戻るイベントを起こすが、debounce の待ち時間の途中で unload する
-		viewState.hidden = false;
-		for (const h of handlers.filter(
-			(h) => h.type === "visibilitychange",
-		)) {
-			h.cb();
-		}
+		doc.hidden = false;
+		doc.fire("visibilitychange");
 		await vi.advanceTimersByTimeAsync(50);
 		plugin.onunload();
 		await vi.advanceTimersByTimeAsync(500);
 
 		expect(body.children).toHaveLength(0);
 		expect(loads).toHaveLength(0);
+	});
+});
+
+describe("ポップアウトウィンドウへの反映", () => {
+	const DURATION_SECONDS = 10;
+	const ACTIVE_CLASS = "background-slideshow-active";
+
+	// document ごとの透過の記録（body の CSS 変数とクラス）
+	const tracked = new Map<
+		FakeDocument,
+		{ vars: Map<string, string>; classes: Set<string> }
+	>();
+
+	const makeTrackedDoc = () => {
+		const vars = new Map<string, string>();
+		const classes = new Set<string>();
+		const body = Object.assign(new FakeElement("body"), {
+			classList: {
+				add: (c: string) => classes.add(c),
+				remove: (c: string) => classes.delete(c),
+				contains: (c: string) => classes.has(c),
+			},
+		});
+		body.style = Object.assign(body.style, {
+			setProperty: (n: string, v: string) => {
+				vars.set(n, v);
+			},
+			removeProperty: (n: string) => {
+				vars.delete(n);
+			},
+		});
+		const doc = new FakeDocument(body);
+		tracked.set(doc, { vars, classes });
+		return doc;
+	};
+
+	let mainDoc: FakeDocument;
+	let popDoc: FakeDocument;
+	let loads: Deferred[];
+
+	beforeEach(() => {
+		vi.useFakeTimers();
+		tracked.clear();
+		mainDoc = makeTrackedDoc();
+		popDoc = makeTrackedDoc();
+		stubbedDocs = [mainDoc];
+		vi.stubGlobal("window", globalThis);
+		vi.stubGlobal("getComputedStyle", () => ({
+			backgroundColor: "rgb(1, 2, 3)",
+		}));
+
+		loads = [];
+		vi.mocked(loadImage).mockReset();
+		vi.mocked(loadImage).mockImplementation(
+			(img, url) =>
+				new Promise<boolean>((resolve) => {
+					(img as unknown as FakeElement).src = url;
+					loads.push({ url, resolve });
+				}),
+		);
+	});
+
+	afterEach(() => {
+		vi.useRealTimers();
+		vi.unstubAllGlobals();
+	});
+
+	const urlImages = [
+		{ path: "https://example.com/a.jpg", enabled: true },
+		{ path: "https://example.com/b.jpg", enabled: true },
+		{ path: "https://example.com/c.jpg", enabled: true },
+	];
+
+	// onload まで進めて window-open / window-close のハンドラを登録し、
+	// スライドショーを開始する
+	const start = async (docs?: FakeDocument[]) => {
+		const plugin = createPlugin(docs ? { docs } : {});
+		vi.spyOn(plugin, "loadData").mockResolvedValue({
+			duration: DURATION_SECONDS,
+			useRandomImages: false,
+			images: urlImages,
+		});
+		await plugin.onload();
+		plugin.startSlideshow();
+		return plugin;
+	};
+
+	// workspace.on に登録された window-open / window-close のハンドラを取り出す
+	const windowHandler = (
+		plugin: BackgroundSlideshowPlugin,
+		name: string,
+	) => {
+		const { workspace } = plugin.app as unknown as {
+			workspace: { on: Mock };
+		};
+		const call = workspace.on.mock.calls.find(([n]) => n === name);
+		if (!call) throw new Error(`${name} ハンドラがありません`);
+		return call[1] as (win: { doc: FakeDocument }) => void;
+	};
+
+	const containerOf = (doc: FakeDocument) => doc.body.children[0];
+	const visible = (container: FakeElement) =>
+		container.children.map((layer) => layer.hasClass(LAYER_VISIBLE_CLASS));
+	const imgSrcOf = (container: FakeElement, layerIndex: number) =>
+		container.children[layerIndex]!.querySelector("img")!.src;
+
+	const tick = async () => {
+		vi.advanceTimersByTime(DURATION_SECONDS * 1000);
+		await Promise.resolve();
+	};
+	const settle = async (index: number, ok: boolean) => {
+		loads[index]!.resolve(ok);
+		// Promise.all の先にある切り替え処理まで、await の続きを実行させる
+		for (let i = 0; i < 10; i++) await Promise.resolve();
+	};
+
+	it("起動時に開いている全ウィンドウに背景と透過を付ける", async () => {
+		await start([mainDoc, popDoc]);
+
+		for (const doc of [mainDoc, popDoc]) {
+			const container = containerOf(doc)!;
+			expect(container.className).toBe("background-slideshow-container");
+			expect(visible(container)).toEqual([true, false]);
+			expect(imgSrcOf(container, 0)).toBe("https://example.com/a.jpg");
+			expect(tracked.get(doc)!.classes.has(ACTIVE_CLASS)).toBe(true);
+			expect(tracked.get(doc)!.vars.has("--background-transparent")).toBe(
+				true,
+			);
+		}
+	});
+
+	it("実行中に window-open すると、新しいウィンドウにも現在の画像と透過が付く", async () => {
+		const plugin = await start();
+		expect(popDoc.body.children).toHaveLength(0);
+
+		// b.jpg に切り替えてからポップアウトを開く
+		await tick();
+		await settle(0, true);
+
+		windowHandler(plugin, "window-open")({ doc: popDoc });
+
+		const container = containerOf(popDoc)!;
+		expect(visible(container)).toEqual([true, false]);
+		expect(imgSrcOf(container, 0)).toBe("https://example.com/b.jpg");
+		expect(tracked.get(popDoc)!.classes.has(ACTIVE_CLASS)).toBe(true);
+		expect(
+			tracked.get(popDoc)!.vars.has("--background-transparent"),
+		).toBe(true);
+		// 可視性の監視も新しいウィンドウに張られる
+		expect(popDoc.listeners.map((l) => l.type)).toEqual([
+			"visibilitychange",
+		]);
+	});
+
+	it("停止中に window-open しても背景は付かず、開始時にまとめて付く", async () => {
+		const plugin = createPlugin();
+		vi.spyOn(plugin, "loadData").mockResolvedValue({
+			duration: DURATION_SECONDS,
+			useRandomImages: false,
+			images: urlImages,
+		});
+		await plugin.onload();
+
+		// スライドショー未開始の間にポップアウトが開く
+		windowHandler(plugin, "window-open")({ doc: popDoc });
+		expect(popDoc.body.children).toHaveLength(0);
+
+		// ポップアウトの leaf も列挙されるようになってから開始
+		stubbedDocs = [mainDoc, popDoc];
+		plugin.startSlideshow();
+
+		expect(containerOf(popDoc)!.className).toBe(
+			"background-slideshow-container",
+		);
+	});
+
+	it("切り替えは全ウィンドウに同じ URL を読み込ませ、同じタイミングで切り替わる", async () => {
+		await start([mainDoc, popDoc]);
+
+		await tick();
+		expect(loads.map((l) => l.url)).toEqual([
+			"https://example.com/b.jpg",
+			"https://example.com/b.jpg",
+		]);
+		await settle(0, true);
+		await settle(1, true);
+
+		expect(visible(containerOf(mainDoc)!)).toEqual([false, true]);
+		expect(visible(containerOf(popDoc)!)).toEqual([false, true]);
+	});
+
+	it("片方で読み込みが失敗してももう片方は切り替わり、次回の切り替えで同期し直す", async () => {
+		const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+		await start([mainDoc, popDoc]);
+
+		await tick();
+		await settle(0, true);
+		await settle(1, false);
+
+		// メインだけ切り替わり、ポップアウトは前の画像を表示し続ける
+		expect(visible(containerOf(mainDoc)!)).toEqual([false, true]);
+		expect(visible(containerOf(popDoc)!)).toEqual([true, false]);
+
+		await tick();
+		expect(loads.slice(2).map((l) => l.url)).toEqual([
+			"https://example.com/c.jpg",
+			"https://example.com/c.jpg",
+		]);
+		await settle(2, true);
+		await settle(3, true);
+
+		expect(imgSrcOf(containerOf(mainDoc)!, 0)).toBe(
+			"https://example.com/c.jpg",
+		);
+		expect(visible(containerOf(mainDoc)!)).toEqual([true, false]);
+		expect(imgSrcOf(containerOf(popDoc)!, 1)).toBe(
+			"https://example.com/c.jpg",
+		);
+		expect(visible(containerOf(popDoc)!)).toEqual([false, true]);
+		warn.mockRestore();
+	});
+
+	it("window-close で閉じたウィンドウだけ背景と透過が外れ、監視も解除される", async () => {
+		const plugin = await start([mainDoc, popDoc]);
+		const popContainer = containerOf(popDoc)!;
+
+		windowHandler(plugin, "window-close")({ doc: popDoc });
+
+		expect(popContainer.removed).toBe(true);
+		expect([...tracked.get(popDoc)!.vars.keys()]).toEqual([]);
+		expect(tracked.get(popDoc)!.classes.has(ACTIVE_CLASS)).toBe(false);
+		expect(popDoc.listeners).toHaveLength(0);
+		expect(popDoc.winListeners).toHaveLength(0);
+
+		// メインウィンドウの表示には影響しない
+		expect(containerOf(mainDoc)!.removed).toBe(false);
+		expect(tracked.get(mainDoc)!.classes.has(ACTIVE_CLASS)).toBe(true);
+
+		// 以降の切り替えはメインだけが読み込む
+		await tick();
+		expect(loads).toHaveLength(1);
+	});
+
+	it("停止すると全ウィンドウから背景と透過が外れる", async () => {
+		const plugin = await start([mainDoc, popDoc]);
+		const mainContainer = containerOf(mainDoc)!;
+		const popContainer = containerOf(popDoc)!;
+
+		plugin.stopSlideshow();
+
+		expect(mainContainer.removed).toBe(true);
+		expect(popContainer.removed).toBe(true);
+		for (const doc of [mainDoc, popDoc]) {
+			expect(tracked.get(doc)!.classes.has(ACTIVE_CLASS)).toBe(false);
+			expect([...tracked.get(doc)!.vars.keys()]).toEqual([]);
+		}
+	});
+
+	it("どれかのウィンドウが見えていれば、メインが隠れても動き続ける", async () => {
+		await start([mainDoc, popDoc]);
+
+		// メインだけフォーカスを失った状態では、ポップアウトが見えているので動く
+		mainDoc.focused = false;
+		mainDoc.fireWindow("blur");
+		await vi.advanceTimersByTimeAsync(150);
+
+		await tick();
+		expect(loads).toHaveLength(2);
 	});
 });

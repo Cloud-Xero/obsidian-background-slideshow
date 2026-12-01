@@ -6,7 +6,7 @@ import {
 	BackgroundSlideshowSettingTab,
 	normalizeImageEffectSettings,
 } from "./settings";
-import { Slideshow } from "./slideshow";
+import { collectWorkspaceDocuments, Slideshow } from "./slideshow";
 import { applyTransparency, isTransparencyActive } from "./transparency";
 import { applyImageEffects } from "./image-effects";
 import { isPathWithinFolder } from "./vault-file";
@@ -37,11 +37,15 @@ export default class BackgroundSlideshowPlugin extends Plugin {
 	// フォーカス喪失を非表示の近似として使う
 	private readonly updateVisibilityDebounced = debounce(
 		() => {
-			this.slideshow.setVisible(!document.hidden && document.hasFocus());
+			this.slideshow.setVisible(this.isAnyWindowVisible());
 		},
 		100,
 		true,
 	);
+
+	// 監視中の document と、その監視を外す関数。ポップアウトウィンドウが
+	// 閉じたときに外せるよう、document ごとに解除関数を持つ
+	private readonly visibilityCleanups = new Map<Document, () => void>();
 
 	async onload() {
 		await this.loadSettings();
@@ -53,7 +57,11 @@ export default class BackgroundSlideshowPlugin extends Plugin {
 		let wasDarkMode = this.app.isDarkMode();
 		this.registerEvent(
 			this.app.workspace.on("css-change", () => {
-				if (isTransparencyActive()) {
+				// どれかのウィンドウで透過が適用中なら、全ウィンドウで作り直す
+				const anyActive = this.slideshow
+					.getAttachedDocuments()
+					.some((doc) => isTransparencyActive(doc));
+				if (anyActive) {
 					this.applyTransparency();
 				}
 				const isDark = this.app.isDarkMode();
@@ -66,17 +74,35 @@ export default class BackgroundSlideshowPlugin extends Plugin {
 		);
 
 		// 非表示の間（最小化・モバイルのバックグラウンド・フォーカス喪失）は
-		// 切り替えと画像読み込みを止める。読み込み時点で非表示なら開始も保留する
-		this.registerDomEvent(
-			document,
-			"visibilitychange",
-			this.updateVisibilityDebounced,
+		// 切り替えと画像読み込みを止める。読み込み時点で非表示なら開始も保留する。
+		// 監視は document ごとに張り、ポップアウトウィンドウの開閉で追従する
+		for (const doc of collectWorkspaceDocuments(this.app)) {
+			this.watchDocument(doc);
+		}
+		this.slideshow.setVisible(this.isAnyWindowVisible());
+
+		this.registerEvent(
+			this.app.workspace.on("window-open", (win) => {
+				this.watchDocument(win.doc);
+				// 実行中なら新しいウィンドウにも背景を付ける
+				this.slideshow.attachDocument(win.doc);
+				this.updateVisibilityDebounced();
+			}),
 		);
-		this.registerDomEvent(window, "blur", this.updateVisibilityDebounced);
-		this.registerDomEvent(window, "focus", this.updateVisibilityDebounced);
-		this.slideshow.setVisible(!document.hidden && document.hasFocus());
+		this.registerEvent(
+			this.app.workspace.on("window-close", (win) => {
+				this.slideshow.detachDocument(win.doc);
+				this.unwatchDocument(win.doc);
+				this.updateVisibilityDebounced();
+			}),
+		);
 
 		this.app.workspace.onLayoutReady(() => {
+			// レイアウト復元で既に開いているポップアウトも監視対象に加える
+			for (const doc of collectWorkspaceDocuments(this.app)) {
+				this.watchDocument(doc);
+			}
+			this.slideshow.setVisible(this.isAnyWindowVisible());
 			if (this.settings.enabled) {
 				this.startSlideshow();
 			}
@@ -120,7 +146,41 @@ export default class BackgroundSlideshowPlugin extends Plugin {
 	onunload() {
 		this.restartSlideshowDebounced.cancel();
 		this.updateVisibilityDebounced.cancel();
+		for (const doc of [...this.visibilityCleanups.keys()]) {
+			this.unwatchDocument(doc);
+		}
 		this.stopSlideshow();
+	}
+
+	// ウィンドウごとに可視性・フォーカスイベントを張る。
+	// 同じ document への二重登録はしない
+	private watchDocument(doc: Document): void {
+		if (this.visibilityCleanups.has(doc)) return;
+		const update = this.updateVisibilityDebounced;
+		const win = doc.defaultView;
+		doc.addEventListener("visibilitychange", update);
+		win?.addEventListener("blur", update);
+		win?.addEventListener("focus", update);
+		this.visibilityCleanups.set(doc, () => {
+			doc.removeEventListener("visibilitychange", update);
+			win?.removeEventListener("blur", update);
+			win?.removeEventListener("focus", update);
+		});
+	}
+
+	private unwatchDocument(doc: Document): void {
+		this.visibilityCleanups.get(doc)?.();
+		this.visibilityCleanups.delete(doc);
+	}
+
+	// 「表示中」= 監視中の document のどれかが見えてフォーカスを持っている。
+	// フォーカスは同時に1つのウィンドウにしか付かないため、
+	// どれか1つでも見えていればスライドショーを動かし続ける
+	private isAnyWindowVisible(): boolean {
+		for (const doc of this.visibilityCleanups.keys()) {
+			if (!doc.hidden && doc.hasFocus()) return true;
+		}
+		return false;
 	}
 
 	// 指定したフォルダの中身の追加・削除・改名を追い、変わったらスライドショーを作り直す
@@ -252,10 +312,14 @@ export default class BackgroundSlideshowPlugin extends Plugin {
 	}
 
 	applyTransparency() {
-		applyTransparency(this.settings);
+		for (const doc of this.slideshow.getAttachedDocuments()) {
+			applyTransparency(doc, this.settings);
+		}
 	}
 
 	applyImageEffects() {
-		applyImageEffects(this.settings);
+		for (const doc of this.slideshow.getAttachedDocuments()) {
+			applyImageEffects(doc, this.settings);
+		}
 	}
 }
