@@ -53,6 +53,12 @@ describe("README のネットワーク利用とプライバシーの記述", () 
 		expect(network).toMatch(/never sent anywhere/);
 		expect(network).toMatch(/does not send telemetry or analytics/);
 	});
+
+	it("画面が見えていない間は切り替えと画像読み込みを止めると明記している", () => {
+		expect(network).toMatch(/hidden or unfocused/);
+		expect(network).toMatch(/slideshow pauses/);
+		expect(network).toMatch(/no images are switched or loaded/);
+	});
 });
 
 describe("README のスクリーンショット", () => {
