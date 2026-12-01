@@ -18,7 +18,10 @@ export default class BackgroundSlideshowPlugin extends Plugin {
 	// フォルダ指定の中身が変わったとき、続けて起きた変更をまとめて1回だけ作り直す
 	private readonly restartSlideshowDebounced = debounce(
 		() => {
-			if (this.settings.enabled) this.startSlideshow();
+			// ランダム画像モードではフォルダ項目を使わないため、作り直すと表示中の画像が不意に変わる
+			if (this.settings.enabled && !this.settings.useRandomImages) {
+				this.startSlideshow();
+			}
 		},
 		1000,
 		true,
@@ -130,12 +133,15 @@ export default class BackgroundSlideshowPlugin extends Plugin {
 		// 既存設定のマイグレーション（type の無い項目 → type: "file"）
 		// 保存データには type が無い項目が残るため、ここでは部分的な型として扱う
 		const loadedImages = this.settings.images as Partial<ImageData>[];
-		if (loadedImages.some((imageData) => imageData.type === undefined)) {
-			this.settings.images = loadedImages.map((imageData) => ({
-				type: imageData.type ?? "file",
-				path: imageData.path ?? "",
-				enabled: imageData.enabled ?? true,
-			}));
+		if (loadedImages.some((imageData) => imageData?.type === undefined)) {
+			this.settings.images = loadedImages
+				// null などオブジェクトでない要素が混ざっていても落ちないよう除く
+				.filter((imageData) => imageData && typeof imageData === "object")
+				.map((imageData) => ({
+					type: imageData.type ?? "file",
+					path: imageData.path ?? "",
+					enabled: imageData.enabled ?? true,
+				}));
 			await this.saveSettings();
 		}
 

@@ -154,6 +154,21 @@ describe("loadSettings", () => {
 		expect(saveData).toHaveBeenCalledTimes(1);
 	});
 
+	it("画像リストに null が混ざっていても落ちず、null を除いて正規化して保存する", async () => {
+		const plugin = createPlugin();
+		vi.spyOn(plugin, "loadData").mockResolvedValue({
+			images: [null, { path: "a.png", enabled: true }],
+		});
+		const saveData = vi.spyOn(plugin, "saveData").mockResolvedValue();
+
+		await plugin.loadSettings();
+
+		expect(plugin.settings.images).toEqual([
+			{ type: "file", path: "a.png", enabled: true },
+		]);
+		expect(saveData).toHaveBeenCalledTimes(1);
+	});
+
 	it("すべての項目に type があるときは保存し直さない", async () => {
 		const plugin = createPlugin();
 		vi.spyOn(plugin, "loadData").mockResolvedValue({
@@ -1129,10 +1144,11 @@ describe("フォルダ内の変更追従", () => {
 	const loadPlugin = async (
 		images: Record<string, unknown>[],
 		enabled = true,
+		useRandomImages = false,
 	) => {
 		const plugin = createPlugin();
 		vi.spyOn(plugin, "loadData").mockResolvedValue({
-			useRandomImages: false,
+			useRandomImages,
 			enabled,
 			images,
 		});
@@ -1265,6 +1281,17 @@ describe("フォルダ内の変更追従", () => {
 
 	it("スライドショーが無効なら、フォルダ内の変更があっても作り直さない", async () => {
 		const { start, vaultOn } = await loadPlugin(folderImages, false);
+		const create = handler(vaultOn, "create");
+		if (!create) throw new Error("create ハンドラがありません");
+
+		create(makeFile("images/new.png"));
+		vi.advanceTimersByTime(2000);
+
+		expect(start).not.toHaveBeenCalled();
+	});
+
+	it("ランダム画像モードでは、登録フォルダ内の変更があっても作り直さない", async () => {
+		const { start, vaultOn } = await loadPlugin(folderImages, true, true);
 		const create = handler(vaultOn, "create");
 		if (!create) throw new Error("create ハンドラがありません");
 
