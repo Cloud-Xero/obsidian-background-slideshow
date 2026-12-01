@@ -11,6 +11,10 @@ import { applyTransparency, isTransparencyActive } from "./transparency";
 import { applyImageEffects } from "./image-effects";
 import { isPathWithinFolder } from "./vault-file";
 
+// 保存データを手編集された場合に備え、theme が既知の3値かを判定する
+const isImageTheme = (theme: unknown): theme is ImageData["theme"] =>
+	theme === "both" || theme === "light" || theme === "dark";
+
 export default class BackgroundSlideshowPlugin extends Plugin {
 	settings: BackgroundSlideshowSettings;
 
@@ -33,11 +37,19 @@ export default class BackgroundSlideshowPlugin extends Plugin {
 
 		this.addSettingTab(new BackgroundSlideshowSettingTab(this.app, this));
 
-		// テーマや CSS が変わったとき、透過を適用している間だけ新しい色で作り直す
+		// テーマや CSS が変わったとき、透過を適用している間だけ新しい色で作り直す。
+		// 明/暗が切り替わったときは、手動モードのスライドショーを新しい対象一覧で作り直す
+		let wasDarkMode = this.app.isDarkMode();
 		this.registerEvent(
 			this.app.workspace.on("css-change", () => {
 				if (isTransparencyActive()) {
 					this.applyTransparency();
+				}
+				const isDark = this.app.isDarkMode();
+				if (isDark === wasDarkMode) return;
+				wasDarkMode = isDark;
+				if (this.settings.enabled && !this.settings.useRandomImages) {
+					this.startSlideshow();
 				}
 			}),
 		);
@@ -91,8 +103,16 @@ export default class BackgroundSlideshowPlugin extends Plugin {
 	// 指定したフォルダの中身の追加・削除・改名を追い、変わったらスライドショーを作り直す
 	private registerVaultEvents(): void {
 		const restartIfFolderChanged = (paths: string[]) => {
+			// 表示対象のフォルダだけを追う（getImageUrls と同じく現在のテーマで絞る）。
+			// 対象外のフォルダの変更で作り直すと、画像一覧は同じなのに先頭へ戻ってしまう
+			const currentTheme = this.app.isDarkMode() ? "dark" : "light";
 			const folderPaths = this.settings.images
-				.filter((image) => image.enabled && image.type === "folder")
+				.filter(
+					(image) =>
+						image.enabled &&
+						image.type === "folder" &&
+						(image.theme === "both" || image.theme === currentTheme),
+				)
 				.map((image) => image.path);
 			if (folderPaths.length === 0) return;
 			const affected = folderPaths.some((folderPath) =>
@@ -147,15 +167,21 @@ export default class BackgroundSlideshowPlugin extends Plugin {
 					type: "file",
 					path,
 					enabled: true,
+					theme: "both",
 				}),
 			);
 			await this.saveSettings();
 		}
 
-		// 既存設定のマイグレーション（type の無い項目 → type: "file"）
-		// 保存データには type が無い項目が残るため、ここでは部分的な型として扱う
+		// 既存設定のマイグレーション（type の無い項目 → type: "file"、theme の無い・未知の値の項目 → theme: "both"）
+		// 保存データには type・theme が無い、または未知の値が残るため、ここでは部分的な型として扱う
 		const loadedImages = this.settings.images as Partial<ImageData>[];
-		if (loadedImages.some((imageData) => imageData?.type === undefined)) {
+		if (
+			loadedImages.some(
+				(imageData) =>
+					imageData?.type === undefined || !isImageTheme(imageData?.theme),
+			)
+		) {
 			this.settings.images = loadedImages
 				// null などオブジェクトでない要素が混ざっていても落ちないよう除く
 				.filter((imageData) => imageData && typeof imageData === "object")
@@ -163,6 +189,7 @@ export default class BackgroundSlideshowPlugin extends Plugin {
 					type: imageData.type ?? "file",
 					path: imageData.path ?? "",
 					enabled: imageData.enabled ?? true,
+					theme: isImageTheme(imageData.theme) ? imageData.theme : "both",
 				}));
 			await this.saveSettings();
 		}

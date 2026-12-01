@@ -65,8 +65,12 @@ export class Slideshow {
 		const urls: string[] = [];
 		// ファイル指定とフォルダ展開で同じ画像が重ならないよう、追加済みの Vault パスを覚えておく
 		const seenVaultPaths = new Set<string>();
+		// 現在のテーマに合う項目だけを対象にする（"both" はどちらでも表示する）
+		const currentTheme = this.app.isDarkMode() ? "dark" : "light";
 		for (const imageData of this.settings.images) {
 			if (!imageData.enabled) continue;
+			if (imageData.theme !== "both" && imageData.theme !== currentTheme)
+				continue;
 
 			const imagePath = imageData.path;
 			if (imageData.type === "folder") {

@@ -37,6 +37,8 @@ interface FakeVaultOptions {
 	throwOn?: string[];
 	// このフォルダパスを調べると例外を投げる（フォルダ読み込み時の想定外のエラーの再現用）
 	throwOnFolder?: string[];
+	// 現在のテーマ。テストから app.darkMode を書き換えて切り替えられる
+	darkMode?: boolean;
 }
 
 const createPlugin = (options: FakeVaultOptions = {}) => {
@@ -45,6 +47,8 @@ const createPlugin = (options: FakeVaultOptions = {}) => {
 	const throwOn = options.throwOn ?? [];
 	const throwOnFolder = options.throwOnFolder ?? [];
 	const app = {
+		// テストから現在テーマを切り替えられるよう、値は公開フィールドに持つ
+		darkMode: options.darkMode ?? false,
 		vault: {
 			getAbstractFileByPath: (path: string) => {
 				if (throwOn.includes(path)) throw new Error("boom");
@@ -63,6 +67,9 @@ const createPlugin = (options: FakeVaultOptions = {}) => {
 			onLayoutReady: vi.fn(),
 		},
 	} as unknown as App;
+	// Obsidian の App.isDarkMode と同じく、今のテーマを返す
+	app.isDarkMode = () =>
+		(app as unknown as { darkMode: boolean }).darkMode;
 	return new BackgroundSlideshowPlugin(app, {} as PluginManifest);
 };
 
@@ -88,8 +95,13 @@ describe("loadSettings", () => {
 		await plugin.loadSettings();
 
 		const expected: ImageData[] = [
-			{ type: "file", path: "a.png", enabled: true },
-			{ type: "file", path: "https://example.com/b.jpg", enabled: true },
+			{ type: "file", path: "a.png", enabled: true, theme: "both" },
+			{
+				type: "file",
+				path: "https://example.com/b.jpg",
+				enabled: true,
+				theme: "both",
+			},
 		];
 		expect(plugin.settings.images).toEqual(expected);
 		expect(saveData).toHaveBeenCalledTimes(1);
@@ -135,12 +147,12 @@ describe("loadSettings", () => {
 		expect(saveData).not.toHaveBeenCalled();
 	});
 
-	it("type の無い項目に type: \"file\" を足して保存し、type 済みの項目は変えない", async () => {
+	it("type・theme の無い項目に既定値を足して保存し、揃った項目は変えない", async () => {
 		const plugin = createPlugin();
 		vi.spyOn(plugin, "loadData").mockResolvedValue({
 			images: [
 				{ path: "a.png", enabled: true },
-				{ type: "folder", path: "images", enabled: false },
+				{ type: "folder", path: "images", enabled: false, theme: "dark" },
 			],
 		});
 		const saveData = vi.spyOn(plugin, "saveData").mockResolvedValue();
@@ -148,8 +160,8 @@ describe("loadSettings", () => {
 		await plugin.loadSettings();
 
 		expect(plugin.settings.images).toEqual([
-			{ type: "file", path: "a.png", enabled: true },
-			{ type: "folder", path: "images", enabled: false },
+			{ type: "file", path: "a.png", enabled: true, theme: "both" },
+			{ type: "folder", path: "images", enabled: false, theme: "dark" },
 		]);
 		expect(saveData).toHaveBeenCalledTimes(1);
 	});
@@ -164,15 +176,55 @@ describe("loadSettings", () => {
 		await plugin.loadSettings();
 
 		expect(plugin.settings.images).toEqual([
-			{ type: "file", path: "a.png", enabled: true },
+			{ type: "file", path: "a.png", enabled: true, theme: "both" },
 		]);
 		expect(saveData).toHaveBeenCalledTimes(1);
 	});
 
-	it("すべての項目に type があるときは保存し直さない", async () => {
+	it("type はあって theme が無い項目には theme: \"both\" を足して保存する", async () => {
 		const plugin = createPlugin();
 		vi.spyOn(plugin, "loadData").mockResolvedValue({
-			images: [{ type: "file", path: "a.png", enabled: true }],
+			images: [
+				{ type: "file", path: "a.png", enabled: true },
+				{ type: "folder", path: "images", enabled: true, theme: "light" },
+			],
+		});
+		const saveData = vi.spyOn(plugin, "saveData").mockResolvedValue();
+
+		await plugin.loadSettings();
+
+		expect(plugin.settings.images).toEqual([
+			{ type: "file", path: "a.png", enabled: true, theme: "both" },
+			{ type: "folder", path: "images", enabled: true, theme: "light" },
+		]);
+		expect(saveData).toHaveBeenCalledTimes(1);
+	});
+
+	it("theme が既知の値でない項目は \"both\" に直して保存し、既知の値は変えない", async () => {
+		const plugin = createPlugin();
+		vi.spyOn(plugin, "loadData").mockResolvedValue({
+			images: [
+				{ type: "file", path: "a.png", enabled: true, theme: "sepia" },
+				{ type: "folder", path: "images", enabled: true, theme: "dark" },
+			],
+		});
+		const saveData = vi.spyOn(plugin, "saveData").mockResolvedValue();
+
+		await plugin.loadSettings();
+
+		expect(plugin.settings.images).toEqual([
+			{ type: "file", path: "a.png", enabled: true, theme: "both" },
+			{ type: "folder", path: "images", enabled: true, theme: "dark" },
+		]);
+		expect(saveData).toHaveBeenCalledTimes(1);
+	});
+
+	it("すべての項目に type と theme があるときは保存し直さない", async () => {
+		const plugin = createPlugin();
+		vi.spyOn(plugin, "loadData").mockResolvedValue({
+			images: [
+				{ type: "file", path: "a.png", enabled: true, theme: "both" },
+			],
 		});
 		const saveData = vi.spyOn(plugin, "saveData").mockResolvedValue();
 
@@ -184,8 +236,8 @@ describe("loadSettings", () => {
 	it("新形式の画像リストはそのまま使い、保存し直さない", async () => {
 		const plugin = createPlugin();
 		const images: ImageData[] = [
-			{ type: "file", path: "a.png", enabled: false },
-			{ type: "folder", path: "images", enabled: true },
+			{ type: "file", path: "a.png", enabled: false, theme: "both" },
+			{ type: "folder", path: "images", enabled: true, theme: "dark" },
 		];
 		vi.spyOn(plugin, "loadData").mockResolvedValue({ images });
 		const saveData = vi.spyOn(plugin, "saveData").mockResolvedValue();
@@ -201,10 +253,12 @@ describe("loadSettings", () => {
 		vi.spyOn(plugin, "loadData").mockResolvedValue(null);
 
 		await plugin.loadSettings();
-		plugin.settings.images.push({
+		
+plugin.settings.images.push({
 			type: "file",
 			path: "a.png",
 			enabled: true,
+			theme: "both",
 		});
 
 		expect(plugin.settings.images).not.toBe(DEFAULT_SETTINGS.images);
@@ -216,10 +270,12 @@ describe("loadSettings", () => {
 		vi.spyOn(plugin, "loadData").mockResolvedValue({});
 
 		await plugin.loadSettings();
-		plugin.settings.images.push({
+		
+plugin.settings.images.push({
 			type: "file",
 			path: "a.png",
 			enabled: true,
+			theme: "both",
 		});
 		plugin.settings.images.splice(0, 1);
 
@@ -246,10 +302,12 @@ describe("loadSettings", () => {
 		vi.spyOn(plugin, "loadData").mockResolvedValue(saved);
 
 		await plugin.loadSettings();
-		plugin.settings.images.push({
+		
+plugin.settings.images.push({
 			type: "file",
 			path: "b.png",
 			enabled: true,
+			theme: "both",
 		});
 		plugin.settings.images.shift();
 
@@ -265,10 +323,12 @@ describe("loadSettings", () => {
 
 		await first.loadSettings();
 		await second.loadSettings();
-		first.settings.images.push({
+		
+first.settings.images.push({
 			type: "file",
 			path: "a.png",
 			enabled: true,
+			theme: "both",
 		});
 
 		expect(second.settings.images).toEqual([]);
@@ -539,6 +599,107 @@ describe("getImageUrls", () => {
 			expect.any(Error),
 		);
 		warn.mockRestore();
+	});
+
+	const themeImages = [
+		{
+			path: "https://example.com/both.jpg",
+			enabled: true,
+			theme: "both",
+		},
+		{
+			path: "https://example.com/light.jpg",
+			enabled: true,
+			theme: "light",
+		},
+		{
+			path: "https://example.com/dark.jpg",
+			enabled: true,
+			theme: "dark",
+		},
+	];
+
+	it("ライトテーマでは Light theme と Both themes の項目だけを返す", async () => {
+		const plugin = createPlugin({ darkMode: false });
+		await loadWith(plugin, {
+			useRandomImages: false,
+			images: themeImages,
+		});
+
+		expect(plugin.getImageUrls()).toEqual([
+			"https://example.com/both.jpg",
+			"https://example.com/light.jpg",
+		]);
+	});
+
+	it("ダークテーマでは Dark theme と Both themes の項目だけを返す", async () => {
+		const plugin = createPlugin({ darkMode: true });
+		await loadWith(plugin, {
+			useRandomImages: false,
+			images: themeImages,
+		});
+
+		expect(plugin.getImageUrls()).toEqual([
+			"https://example.com/both.jpg",
+			"https://example.com/dark.jpg",
+		]);
+	});
+
+	it("フォルダの項目もテーマで絞り込む", async () => {
+		const plugin = createPlugin({
+			darkMode: true,
+			folders: [
+				makeFolder("light", [makeFile("light/a.png")]),
+				makeFolder("dark", [makeFile("dark/b.png")]),
+				makeFolder("both", [makeFile("both/c.png")]),
+			],
+		});
+		await loadWith(plugin, {
+			useRandomImages: false,
+			images: [
+				{ type: "folder", path: "light", enabled: true, theme: "light" },
+				{ type: "folder", path: "dark", enabled: true, theme: "dark" },
+				{ type: "folder", path: "both", enabled: true, theme: "both" },
+			],
+		});
+
+		expect(plugin.getImageUrls()).toEqual([
+			"app://local/dark/b.png",
+			"app://local/both/c.png",
+		]);
+	});
+
+	it("テーマが合わないフォルダは存在確認の前に除外する", async () => {
+		const plugin = createPlugin({ darkMode: true });
+		const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+		await loadWith(plugin, {
+			useRandomImages: false,
+			images: [
+				{ type: "folder", path: "missing", enabled: true, theme: "light" },
+			],
+		});
+
+		expect(plugin.getImageUrls()).toEqual([]);
+		expect(warn).not.toHaveBeenCalled();
+		warn.mockRestore();
+	});
+
+	it("保存データの theme が未知の値でも \"both\" に正規化され、どちらのテーマでも返す", async () => {
+		const plugin = createPlugin({ darkMode: true });
+		await loadWith(plugin, {
+			useRandomImages: false,
+			images: [
+				{
+					path: "https://example.com/edited.jpg",
+					enabled: true,
+					theme: "sepia",
+				},
+			],
+		});
+
+		expect(plugin.getImageUrls()).toEqual([
+			"https://example.com/edited.jpg",
+		]);
 	});
 });
 
@@ -952,12 +1113,16 @@ describe("css-change によるテーマ追従", () => {
 	});
 
 	// onload() を実行し、登録された css-change のハンドラを取り出す
-	const loadPlugin = async () => {
-		const plugin = createPlugin();
+	const loadPlugin = async (
+		options: FakeVaultOptions = {},
+		data: Record<string, unknown> = {},
+	) => {
+		const plugin = createPlugin(options);
 		vi.spyOn(plugin, "loadData").mockResolvedValue({
 			useRandomImages: false,
 			images: [{ path: "https://example.com/a.jpg", enabled: true }],
 			duration: DURATION_SECONDS,
+			...data,
 		});
 		const registerEvent = vi.spyOn(plugin, "registerEvent");
 		await plugin.onload();
@@ -968,6 +1133,14 @@ describe("css-change によるテーマ追従", () => {
 		const call = on.mock.calls.find(([name]) => name === "css-change");
 		const handler = call?.[1] as () => void;
 		return { plugin, registerEvent, handler, on };
+	};
+
+	// テストから現在のテーマを切り替える
+	const setDarkMode = (
+		plugin: BackgroundSlideshowPlugin,
+		darkMode: boolean,
+	) => {
+		(plugin.app as unknown as { darkMode: boolean }).darkMode = darkMode;
 	};
 
 	it("css-change を登録し、戻り値を registerEvent に渡す", async () => {
@@ -1030,6 +1203,71 @@ describe("css-change によるテーマ追従", () => {
 		expect(vars.get("--background-transparent")).toBe(
 			`rgba(200, 100, 50, ${opacity})`,
 		);
+	});
+
+	it("テーマが明から暗に切り替わると、手動モードのスライドショーを作り直す", async () => {
+		const { plugin, handler } = await loadPlugin();
+		const start = vi
+			.spyOn(plugin, "startSlideshow")
+			.mockImplementation(() => {});
+
+		setDarkMode(plugin, true);
+		handler();
+
+		expect(start).toHaveBeenCalledTimes(1);
+	});
+
+	it("テーマが暗から明に切り替わっても作り直し、さらに切り替わればもう一度作り直す", async () => {
+		const { plugin, handler } = await loadPlugin({ darkMode: true });
+		const start = vi
+			.spyOn(plugin, "startSlideshow")
+			.mockImplementation(() => {});
+
+		setDarkMode(plugin, false);
+		handler();
+		expect(start).toHaveBeenCalledTimes(1);
+
+		setDarkMode(plugin, true);
+		handler();
+		expect(start).toHaveBeenCalledTimes(2);
+	});
+
+	it("css-change だけでテーマが変わっていないときは、作り直さない", async () => {
+		const { plugin, handler } = await loadPlugin();
+		const start = vi
+			.spyOn(plugin, "startSlideshow")
+			.mockImplementation(() => {});
+
+		handler();
+
+		expect(start).not.toHaveBeenCalled();
+	});
+
+	it("スライドショーが無効なら、テーマが切り替わっても始めない", async () => {
+		const { plugin, handler } = await loadPlugin({}, { enabled: false });
+		const start = vi
+			.spyOn(plugin, "startSlideshow")
+			.mockImplementation(() => {});
+
+		setDarkMode(plugin, true);
+		handler();
+
+		expect(start).not.toHaveBeenCalled();
+	});
+
+	it("ランダム画像モードでは、テーマが切り替わっても作り直さない", async () => {
+		const { plugin, handler } = await loadPlugin(
+			{},
+			{ useRandomImages: true },
+		);
+		const start = vi
+			.spyOn(plugin, "startSlideshow")
+			.mockImplementation(() => {});
+
+		setDarkMode(plugin, true);
+		handler();
+
+		expect(start).not.toHaveBeenCalled();
 	});
 });
 
@@ -1183,9 +1421,10 @@ describe("フォルダ内の変更追従", () => {
 	const loadPlugin = async (
 		images: Record<string, unknown>[],
 		enabled = true,
+		options: FakeVaultOptions = {},
 		useRandomImages = false,
 	) => {
-		const plugin = createPlugin();
+		const plugin = createPlugin(options);
 		vi.spyOn(plugin, "loadData").mockResolvedValue({
 			useRandomImages,
 			enabled,
@@ -1318,6 +1557,44 @@ describe("フォルダ内の変更追従", () => {
 		expect(start).not.toHaveBeenCalled();
 	});
 
+	it("現在のテーマで表示対象外のフォルダ内の変更では作り直さない", async () => {
+		const { start, vaultOn } = await loadPlugin(
+			[
+				{ type: "folder", path: "images", enabled: true, theme: "dark" },
+				{ type: "folder", path: "shared", enabled: true, theme: "both" },
+			],
+			true,
+			{ darkMode: false },
+		);
+		const create = handler(vaultOn, "create");
+		if (!create) throw new Error("create ハンドラがありません");
+
+		// ライトテーマ中は theme: "dark" のフォルダは表示対象外
+		create(makeFile("images/new.png"));
+		vi.advanceTimersByTime(2000);
+		expect(start).not.toHaveBeenCalled();
+
+		// 表示対象のフォルダの変更では従来どおり作り直す
+		create(makeFile("shared/new.png"));
+		vi.advanceTimersByTime(1000);
+		expect(start).toHaveBeenCalledTimes(1);
+	});
+
+	it("ダークテーマでは theme が \"light\" のフォルダ内の変更で作り直さない", async () => {
+		const { start, vaultOn } = await loadPlugin(
+			[{ type: "folder", path: "images", enabled: true, theme: "light" }],
+			true,
+			{ darkMode: true },
+		);
+		const create = handler(vaultOn, "create");
+		if (!create) throw new Error("create ハンドラがありません");
+
+		create(makeFile("images/new.png"));
+		vi.advanceTimersByTime(2000);
+
+		expect(start).not.toHaveBeenCalled();
+	});
+
 	it("スライドショーが無効なら、フォルダ内の変更があっても作り直さない", async () => {
 		const { start, vaultOn } = await loadPlugin(folderImages, false);
 		const create = handler(vaultOn, "create");
@@ -1330,7 +1607,7 @@ describe("フォルダ内の変更追従", () => {
 	});
 
 	it("ランダム画像モードでは、登録フォルダ内の変更があっても作り直さない", async () => {
-		const { start, vaultOn } = await loadPlugin(folderImages, true, true);
+		const { start, vaultOn } = await loadPlugin(folderImages, true, {}, true);
 		const create = handler(vaultOn, "create");
 		if (!create) throw new Error("create ハンドラがありません");
 
