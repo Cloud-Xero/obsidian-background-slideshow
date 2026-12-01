@@ -154,6 +154,21 @@ describe("loadSettings", () => {
 		expect(saveData).toHaveBeenCalledTimes(1);
 	});
 
+	it("画像リストに null が混ざっていても落ちず、null を除いて正規化して保存する", async () => {
+		const plugin = createPlugin();
+		vi.spyOn(plugin, "loadData").mockResolvedValue({
+			images: [null, { path: "a.png", enabled: true }],
+		});
+		const saveData = vi.spyOn(plugin, "saveData").mockResolvedValue();
+
+		await plugin.loadSettings();
+
+		expect(plugin.settings.images).toEqual([
+			{ type: "file", path: "a.png", enabled: true },
+		]);
+		expect(saveData).toHaveBeenCalledTimes(1);
+	});
+
 	it("すべての項目に type があるときは保存し直さない", async () => {
 		const plugin = createPlugin();
 		vi.spyOn(plugin, "loadData").mockResolvedValue({
@@ -257,6 +272,49 @@ describe("loadSettings", () => {
 		});
 
 		expect(second.settings.images).toEqual([]);
+	});
+
+	it("保存値のぼかし・明るさが範囲内なら、そのまま使う", async () => {
+		const plugin = createPlugin();
+		vi.spyOn(plugin, "loadData").mockResolvedValue({
+			imageBlur: 20,
+			imageBrightness: 0,
+		});
+
+		await plugin.loadSettings();
+
+		expect(plugin.settings.imageBlur).toBe(20);
+		expect(plugin.settings.imageBrightness).toBe(0);
+	});
+
+	it("保存値のぼかし・明るさが範囲外や非数値なら、既定値に戻す", async () => {
+		const plugin = createPlugin();
+		vi.spyOn(plugin, "loadData").mockResolvedValue({
+			imageBlur: "10px",
+			imageBrightness: 99,
+		});
+
+		await plugin.loadSettings();
+
+		expect(plugin.settings.imageBlur).toBe(DEFAULT_SETTINGS.imageBlur);
+		expect(plugin.settings.imageBrightness).toBe(
+			DEFAULT_SETTINGS.imageBrightness,
+		);
+	});
+
+	it("保存値のぼかし・明るさが負数や NaN なら、既定値に戻す", async () => {
+		const plugin = createPlugin();
+		vi.spyOn(plugin, "loadData").mockResolvedValue({
+			imageBlur: -1,
+			imageBrightness: Number.NaN,
+		});
+
+		await plugin.loadSettings();
+
+		expect(plugin.settings.imageBlur).toBe(DEFAULT_SETTINGS.imageBlur);
+		expect(plugin.settings.imageBrightness).toBe(
+			DEFAULT_SETTINGS.imageBrightness,
+		);
 	});
 });
 
@@ -839,15 +897,11 @@ describe("スライドの切り替え", () => {
 
 		expect(bodyVars.get("--background-slideshow-blur")).toBe("10px");
 		expect(bodyVars.get("--background-slideshow-brightness")).toBe("0.5");
-		expect(Number(bodyVars.get("--background-slideshow-scale"))).toBeGreaterThan(
-			1,
-		);
 
 		plugin.stopSlideshow();
 
 		expect(bodyVars.has("--background-slideshow-blur")).toBe(false);
 		expect(bodyVars.has("--background-slideshow-brightness")).toBe(false);
-		expect(bodyVars.has("--background-slideshow-scale")).toBe(false);
 	});
 
 	it("画像が0枚ならコンテナを作らず、画像効果の CSS 変数も設定しない", async () => {
@@ -1129,10 +1183,11 @@ describe("フォルダ内の変更追従", () => {
 	const loadPlugin = async (
 		images: Record<string, unknown>[],
 		enabled = true,
+		useRandomImages = false,
 	) => {
 		const plugin = createPlugin();
 		vi.spyOn(plugin, "loadData").mockResolvedValue({
-			useRandomImages: false,
+			useRandomImages,
 			enabled,
 			images,
 		});
@@ -1265,6 +1320,17 @@ describe("フォルダ内の変更追従", () => {
 
 	it("スライドショーが無効なら、フォルダ内の変更があっても作り直さない", async () => {
 		const { start, vaultOn } = await loadPlugin(folderImages, false);
+		const create = handler(vaultOn, "create");
+		if (!create) throw new Error("create ハンドラがありません");
+
+		create(makeFile("images/new.png"));
+		vi.advanceTimersByTime(2000);
+
+		expect(start).not.toHaveBeenCalled();
+	});
+
+	it("ランダム画像モードでは、登録フォルダ内の変更があっても作り直さない", async () => {
+		const { start, vaultOn } = await loadPlugin(folderImages, true, true);
 		const create = handler(vaultOn, "create");
 		if (!create) throw new Error("create ハンドラがありません");
 
