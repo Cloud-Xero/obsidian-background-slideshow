@@ -4,11 +4,16 @@ import {
 	type ImageData,
 	DEFAULT_SETTINGS,
 	BackgroundSlideshowSettingTab,
+	normalizeImageEffectSettings,
 } from "./settings";
 import { collectWorkspaceDocuments, Slideshow } from "./slideshow";
 import { applyTransparency, isTransparencyActive } from "./transparency";
 import { applyImageEffects } from "./image-effects";
 import { isPathWithinFolder } from "./vault-file";
+
+// 保存データを手編集された場合に備え、theme が既知の3値かを判定する
+const isImageTheme = (theme: unknown): theme is ImageData["theme"] =>
+	theme === "both" || theme === "light" || theme === "dark";
 
 export default class BackgroundSlideshowPlugin extends Plugin {
 	settings: BackgroundSlideshowSettings;
@@ -18,7 +23,10 @@ export default class BackgroundSlideshowPlugin extends Plugin {
 	// フォルダ指定の中身が変わったとき、続けて起きた変更をまとめて1回だけ作り直す
 	private readonly restartSlideshowDebounced = debounce(
 		() => {
-			if (this.settings.enabled) this.startSlideshow();
+			// ランダム画像モードではフォルダ項目を使わないため、作り直すと表示中の画像が不意に変わる
+			if (this.settings.enabled && !this.settings.useRandomImages) {
+				this.startSlideshow();
+			}
 		},
 		1000,
 		true,
@@ -178,8 +186,16 @@ export default class BackgroundSlideshowPlugin extends Plugin {
 	// 指定したフォルダの中身の追加・削除・改名を追い、変わったらスライドショーを作り直す
 	private registerVaultEvents(): void {
 		const restartIfFolderChanged = (paths: string[]) => {
+			// 表示対象のフォルダだけを追う（getImageUrls と同じく現在のテーマで絞る）。
+			// 対象外のフォルダの変更で作り直すと、画像一覧は同じなのに先頭へ戻ってしまう
+			const currentTheme = this.app.isDarkMode() ? "dark" : "light";
 			const folderPaths = this.settings.images
-				.filter((image) => image.enabled && image.type === "folder")
+				.filter(
+					(image) =>
+						image.enabled &&
+						image.type === "folder" &&
+						(image.theme === "both" || image.theme === currentTheme),
+				)
 				.map((image) => image.path);
 			if (folderPaths.length === 0) return;
 			const affected = folderPaths.some((folderPath) =>
@@ -211,6 +227,9 @@ export default class BackgroundSlideshowPlugin extends Plugin {
 			(await this.loadData()) as Partial<BackgroundSlideshowSettings> | null;
 		this.settings = Object.assign({}, DEFAULT_SETTINGS, savedData);
 
+		// data.json の手編集などで残った範囲外・非数値は読み込み時に既定値へ戻す
+		normalizeImageEffectSettings(this.settings);
+
 		// 既存設定のマイグレーション（旧キー useUnsplashRandom → useRandomImages）
 		if (savedData && "useUnsplashRandom" in savedData) {
 			if (!("useRandomImages" in savedData)) {
@@ -237,21 +256,24 @@ export default class BackgroundSlideshowPlugin extends Plugin {
 			await this.saveSettings();
 		}
 
-		// 既存設定のマイグレーション（type の無い項目 → type: "file"、theme の無い項目 → theme: "both"）
-		// 保存データには type・theme が無い項目が残るため、ここでは部分的な型として扱う
+		// 既存設定のマイグレーション（type の無い項目 → type: "file"、theme の無い・未知の値の項目 → theme: "both"）
+		// 保存データには type・theme が無い、または未知の値が残るため、ここでは部分的な型として扱う
 		const loadedImages = this.settings.images as Partial<ImageData>[];
 		if (
 			loadedImages.some(
 				(imageData) =>
-					imageData.type === undefined || imageData.theme === undefined,
+					imageData?.type === undefined || !isImageTheme(imageData?.theme),
 			)
 		) {
-			this.settings.images = loadedImages.map((imageData) => ({
-				type: imageData.type ?? "file",
-				path: imageData.path ?? "",
-				enabled: imageData.enabled ?? true,
-				theme: imageData.theme ?? "both",
-			}));
+			this.settings.images = loadedImages
+				// null などオブジェクトでない要素が混ざっていても落ちないよう除く
+				.filter((imageData) => imageData && typeof imageData === "object")
+				.map((imageData) => ({
+					type: imageData.type ?? "file",
+					path: imageData.path ?? "",
+					enabled: imageData.enabled ?? true,
+					theme: isImageTheme(imageData.theme) ? imageData.theme : "both",
+				}));
 			await this.saveSettings();
 		}
 

@@ -38,7 +38,7 @@ describe("styles.css", () => {
 		}
 	});
 
-	it("背景画像に CSS 変数のぼかし・明るさを適用する", () => {
+	it("背景画像に CSS 変数のぼかし・明るさを適用し、ぼかし分だけ四辺にはみ出させる", () => {
 		const image = rules.find(
 			(r) => r.selector === ".background-slideshow-image",
 		);
@@ -49,23 +49,23 @@ describe("styles.css", () => {
 		expect(image!.body).toMatch(
 			/brightness\(var\(--background-slideshow-brightness,\s*1\)\)/,
 		);
+		// 端の透けを隠す張り出しは画面サイズに依らずぼかし量に比例させる
+		expect(image!.body).toMatch(
+			/margin:\s*calc\(-1 \* var\(--background-slideshow-blur,\s*0px\)\)/,
+		);
+		expect(image!.body).toMatch(
+			/width:\s*calc\(100% \+ 2 \* var\(--background-slideshow-blur,\s*0px\)\)/,
+		);
 	});
 
-	it("ぼかし端補正の拡大率 katman üzerinde; img'nin transform'u zoom animasyonuna ayrıldı", () => {
-		const layer = rules.find(
-			(r) => r.selector === ".background-slideshow-layer",
-		);
-		expect(layer).toBeTruthy();
-		expect(layer!.body).toMatch(
-			/transform:\s*scale\(var\(--background-slideshow-scale,\s*1\)\)/,
-		);
+	it("img の transform は拡大アニメーション専用（ルールには transform を持たない）", () => {
 		const image = rules.find(
 			(r) => r.selector === ".background-slideshow-image",
 		);
 		expect(image!.body).not.toContain("transform");
 	});
 
-	it("slow-zoom: keyframes, is-zooming animasyonu ve süre değişkeni vardır", () => {
+	it("slow-zoom: keyframes・is-zooming のアニメーション・時間変数がある", () => {
 		expect(css).toContain("@keyframes background-slideshow-zoom");
 		expect(css).toMatch(/to\s*{\s*transform:\s*scale\(1\.08\)/);
 		const zooming = rules.find(
@@ -77,7 +77,7 @@ describe("styles.css", () => {
 		);
 	});
 
-	it("一時停止中 zoom animasyonu da durur (is-paused → animation-play-state)", () => {
+	it("一時停止中は拡大アニメーションも止まる (is-paused → animation-play-state)", () => {
 		const paused = rules.find(
 			(r) =>
 				r.selector ===
@@ -87,7 +87,7 @@ describe("styles.css", () => {
 		expect(paused!.body).toMatch(/animation-play-state:\s*paused/);
 	});
 
-	it("OS'ta hareket azaltma açıkken zoom uygulanmaz (prefers-reduced-motion)", () => {
+	it("OS の視覚効果削減が有効なら拡大は適用されない (prefers-reduced-motion)", () => {
 		expect(css).toContain("@media (prefers-reduced-motion: reduce)");
 		expect(css).toMatch(
 			/prefers-reduced-motion:\s*reduce\)\s*{\s*\.background-slideshow-image\.is-zooming\s*{\s*animation:\s*none/,

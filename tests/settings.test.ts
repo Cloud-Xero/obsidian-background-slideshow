@@ -357,6 +357,18 @@ describe("画像の有効・無効のトグル", () => {
 		expect(plugin.startSlideshow).toHaveBeenCalledTimes(1);
 	});
 
+	it("行の削除直後など index にデータが無いときも、見出しは切替後の値で描く", async () => {
+		const { plugin, setting } = setup([
+			{ type: "file", path: "images/red.png", enabled: true, theme: "both" },
+		]);
+
+		// 並び替え・削除の直後のように、index の要素が無い状態で切り替える
+		plugin.settings.images.splice(0, 1);
+		await setting.toggle.click(false);
+
+		expect(setting.name).toBe("✗ Local - red.png");
+	});
+
 	it("パスの入力直後に切り替えても、保存と作り直しは1回だけ", async () => {
 		const { plugin, setting } = setup([{ type: "file", path: "", enabled: true, theme: "both" }]);
 
@@ -671,7 +683,7 @@ describe("画像効果の設定（Image effects）", () => {
 	});
 });
 
-describe("görüntü efekti seçimi (imageEffect)", () => {
+describe("画像効果の選択 (imageEffect)", () => {
 	const findEffectItem = (tab: BackgroundSlideshowSettingTab) => {
 		const group = tab
 			.getSettingDefinitions()
@@ -687,10 +699,10 @@ describe("görüntü efekti seçimi (imageEffect)", () => {
 		return group.items.find((i) => "name" in i && i.name === "Image effect");
 	};
 
-	it("Image effects グループında None / Slow zoom ドロップダウンı var, varsayılan none", () => {
+	it("Image effects グループに None / Slow zoom のドロップダウンがあり、既定値は none", () => {
 		const { tab } = setup([{ type: "file", path: "a.png", enabled: true, theme: "both" }]);
 		const item = findEffectItem(tab);
-		if (!item || !("control" in item)) throw new Error("Image effect 設定項目 yok");
+		if (!item || !("control" in item)) throw new Error("Image effect 設定項目が見つかりません");
 		const control = item.control;
 		if (!control || control.type !== "dropdown") {
 			throw new Error("Image effect は dropdown ではありません");
@@ -703,7 +715,7 @@ describe("görüntü efekti seçimi (imageEffect)", () => {
 		expect(DEFAULT_SETTINGS.imageEffect).toBe("none");
 	});
 
-	it("değiştirince kaydeder veスライドショーを yeniden başlatır", async () => {
+	it("値を変えると保存し、スライドショーを再起動する", async () => {
 		const { plugin, tab } = setup([{ type: "file", path: "a.png", enabled: true, theme: "both" }], {
 			enabled: true,
 		});
@@ -715,7 +727,7 @@ describe("görüntü efekti seçimi (imageEffect)", () => {
 		expect(plugin.startSlideshow).toHaveBeenCalledTimes(1);
 	});
 
-	it("スライドショー無効ken değiştirilince sadece kaydeder", async () => {
+	it("スライドショーが無効なら、値を変えても保存だけする", async () => {
 		const { plugin, tab } = setup([{ type: "file", path: "a.png", enabled: true, theme: "both" }], {
 			enabled: false,
 		});

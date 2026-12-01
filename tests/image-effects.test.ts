@@ -28,7 +28,7 @@ describe("image-effects", () => {
 		expect(DEFAULT_SETTINGS.imageBrightness).toBe(1);
 	});
 
-	it("ぼかし・明るさ・拡大率を3つの CSS 変数に設定する", () => {
+	it("ぼかし・明るさを2つの CSS 変数に設定する", () => {
 		applyImageEffects(doc, {
 			...DEFAULT_SETTINGS,
 			imageBlur: 10,
@@ -37,24 +37,15 @@ describe("image-effects", () => {
 
 		expect(vars.get("--background-slideshow-blur")).toBe("10px");
 		expect(vars.get("--background-slideshow-brightness")).toBe("0.5");
-		expect(vars.get("--background-slideshow-scale")).toBe("1.05");
 	});
 
-	it("ぼかしが 0 なら拡大率は 1 のまま（画像を拡大しない）", () => {
-		applyImageEffects(doc, { ...DEFAULT_SETTINGS, imageBlur: 0 });
-
-		expect(vars.get("--background-slideshow-blur")).toBe("0px");
-		expect(vars.get("--background-slideshow-scale")).toBe("1");
-	});
-
-	it("ぼかしを使うときだけ、端の透けを隠すため画像を 1 より大きく拡大する", () => {
+	it("端の透けを隠す張り出しは styles.css 側の指定なので、JS からは変数を出さない", () => {
 		applyImageEffects(doc, { ...DEFAULT_SETTINGS, imageBlur: 20 });
 
-		const scale = Number(vars.get("--background-slideshow-scale"));
-		expect(scale).toBeGreaterThan(1);
+		expect(vars.get("--background-slideshow-scale")).toBeUndefined();
 	});
 
-	it("解除すると3つの CSS 変数がすべて消える", () => {
+	it("解除すると2つの CSS 変数がすべて消える", () => {
 		applyImageEffects(doc, { ...DEFAULT_SETTINGS, imageBlur: 10 });
 
 		removeImageEffects(doc);

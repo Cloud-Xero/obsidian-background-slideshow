@@ -179,6 +179,21 @@ describe("loadSettings", () => {
 		expect(saveData).toHaveBeenCalledTimes(1);
 	});
 
+	it("画像リストに null が混ざっていても落ちず、null を除いて正規化して保存する", async () => {
+		const plugin = createPlugin();
+		vi.spyOn(plugin, "loadData").mockResolvedValue({
+			images: [null, { path: "a.png", enabled: true }],
+		});
+		const saveData = vi.spyOn(plugin, "saveData").mockResolvedValue();
+
+		await plugin.loadSettings();
+
+		expect(plugin.settings.images).toEqual([
+			{ type: "file", path: "a.png", enabled: true, theme: "both" },
+		]);
+		expect(saveData).toHaveBeenCalledTimes(1);
+	});
+
 	it("type はあって theme が無い項目には theme: \"both\" を足して保存する", async () => {
 		const plugin = createPlugin();
 		vi.spyOn(plugin, "loadData").mockResolvedValue({
@@ -194,6 +209,25 @@ describe("loadSettings", () => {
 		expect(plugin.settings.images).toEqual([
 			{ type: "file", path: "a.png", enabled: true, theme: "both" },
 			{ type: "folder", path: "images", enabled: true, theme: "light" },
+		]);
+		expect(saveData).toHaveBeenCalledTimes(1);
+	});
+
+	it("theme が既知の値でない項目は \"both\" に直して保存し、既知の値は変えない", async () => {
+		const plugin = createPlugin();
+		vi.spyOn(plugin, "loadData").mockResolvedValue({
+			images: [
+				{ type: "file", path: "a.png", enabled: true, theme: "sepia" },
+				{ type: "folder", path: "images", enabled: true, theme: "dark" },
+			],
+		});
+		const saveData = vi.spyOn(plugin, "saveData").mockResolvedValue();
+
+		await plugin.loadSettings();
+
+		expect(plugin.settings.images).toEqual([
+			{ type: "file", path: "a.png", enabled: true, theme: "both" },
+			{ type: "folder", path: "images", enabled: true, theme: "dark" },
 		]);
 		expect(saveData).toHaveBeenCalledTimes(1);
 	});
@@ -312,6 +346,49 @@ first.settings.images.push({
 
 		expect(second.settings.images).toEqual([]);
 	});
+
+	it("保存値のぼかし・明るさが範囲内なら、そのまま使う", async () => {
+		const plugin = createPlugin();
+		vi.spyOn(plugin, "loadData").mockResolvedValue({
+			imageBlur: 20,
+			imageBrightness: 0,
+		});
+
+		await plugin.loadSettings();
+
+		expect(plugin.settings.imageBlur).toBe(20);
+		expect(plugin.settings.imageBrightness).toBe(0);
+	});
+
+	it("保存値のぼかし・明るさが範囲外や非数値なら、既定値に戻す", async () => {
+		const plugin = createPlugin();
+		vi.spyOn(plugin, "loadData").mockResolvedValue({
+			imageBlur: "10px",
+			imageBrightness: 99,
+		});
+
+		await plugin.loadSettings();
+
+		expect(plugin.settings.imageBlur).toBe(DEFAULT_SETTINGS.imageBlur);
+		expect(plugin.settings.imageBrightness).toBe(
+			DEFAULT_SETTINGS.imageBrightness,
+		);
+	});
+
+	it("保存値のぼかし・明るさが負数や NaN なら、既定値に戻す", async () => {
+		const plugin = createPlugin();
+		vi.spyOn(plugin, "loadData").mockResolvedValue({
+			imageBlur: -1,
+			imageBrightness: Number.NaN,
+		});
+
+		await plugin.loadSettings();
+
+		expect(plugin.settings.imageBlur).toBe(DEFAULT_SETTINGS.imageBlur);
+		expect(plugin.settings.imageBrightness).toBe(
+			DEFAULT_SETTINGS.imageBrightness,
+		);
+	});
 });
 
 describe("getImageUrls", () => {
@@ -344,13 +421,33 @@ describe("getImageUrls", () => {
 		);
 	});
 
-	it("画面サイズが範囲外でも、要求サイズは各辺 320〜5000px に収める", async () => {
+	it("画面が上限を超えるときは、縦横比を保ったまま両辺を縮めて 5000px に収める", async () => {
+		setScreen(3000, 1500, 2);
+		const plugin = createPlugin();
+		await loadWith(plugin, { useRandomImages: true });
+
+		expect(plugin.getImageUrls()[0]).toMatch(
+			/^https:\/\/picsum\.photos\/5000\/2500\?random=\d+$/,
+		);
+	});
+
+	it("画面の片方の辺が下限より小さいときは、縦横比を保ったまま両辺を拡大する", async () => {
+		setScreen(150, 600, 2);
+		const plugin = createPlugin();
+		await loadWith(plugin, { useRandomImages: true });
+
+		expect(plugin.getImageUrls()[0]).toMatch(
+			/^https:\/\/picsum\.photos\/320\/1280\?random=\d+$/,
+		);
+	});
+
+	it("縦横比が極端で上限と下限を両立できないときは、上限の 5000px を優先する", async () => {
 		setScreen(100, 3000, 2);
 		const plugin = createPlugin();
 		await loadWith(plugin, { useRandomImages: true });
 
 		expect(plugin.getImageUrls()[0]).toMatch(
-			/^https:\/\/picsum\.photos\/320\/5000\?random=\d+$/,
+			/^https:\/\/picsum\.photos\/167\/5000\?random=\d+$/,
 		);
 	});
 
@@ -363,10 +460,19 @@ describe("getImageUrls", () => {
 			/^https:\/\/picsum\.photos\/1920\/1080\?random=\d+$/,
 		);
 
-		vi.stubGlobal("innerWidth", Number.NaN);
-		expect(plugin.getImageUrls()[0]).toMatch(
-			/^https:\/\/picsum\.photos\/1920\/1080\?random=\d+$/,
-		);
+		// 値は取れるが数値として成り立たないときもフォールバックする。
+		// 他の値は正常に保ったまま1つずつ悪い値に差し替え、その値のガードを確かめる
+		for (const key of [
+			"innerWidth",
+			"innerHeight",
+			"devicePixelRatio",
+		] as const) {
+			setScreen(1280, 720, 2);
+			vi.stubGlobal(key, Number.NaN);
+			expect(plugin.getImageUrls()[0]).toMatch(
+				/^https:\/\/picsum\.photos\/1920\/1080\?random=\d+$/,
+			);
+		}
 	});
 
 	it("window 自体が無いときも、1920×1080 にフォールバックする", async () => {
@@ -664,6 +770,24 @@ describe("getImageUrls", () => {
 		expect(plugin.getImageUrls()).toEqual([]);
 		expect(warn).not.toHaveBeenCalled();
 		warn.mockRestore();
+	});
+
+	it("保存データの theme が未知の値でも \"both\" に正規化され、どちらのテーマでも返す", async () => {
+		const plugin = createPlugin({ darkMode: true });
+		await loadWith(plugin, {
+			useRandomImages: false,
+			images: [
+				{
+					path: "https://example.com/edited.jpg",
+					enabled: true,
+					theme: "sepia",
+				},
+			],
+		});
+
+		expect(plugin.getImageUrls()).toEqual([
+			"https://example.com/edited.jpg",
+		]);
 	});
 });
 
@@ -1128,15 +1252,11 @@ describe("スライドの切り替え", () => {
 
 		expect(bodyVars.get("--background-slideshow-blur")).toBe("10px");
 		expect(bodyVars.get("--background-slideshow-brightness")).toBe("0.5");
-		expect(Number(bodyVars.get("--background-slideshow-scale"))).toBeGreaterThan(
-			1,
-		);
 
 		plugin.stopSlideshow();
 
 		expect(bodyVars.has("--background-slideshow-blur")).toBe(false);
 		expect(bodyVars.has("--background-slideshow-brightness")).toBe(false);
-		expect(bodyVars.has("--background-slideshow-scale")).toBe(false);
 	});
 
 	it("画像が0枚ならコンテナを作らず、画像効果の CSS 変数も設定しない", async () => {
@@ -1147,7 +1267,7 @@ describe("スライドの切り替え", () => {
 	});
 });
 
-describe("görüntü efekti (slow zoom)", () => {
+describe("画像効果 (slow zoom)", () => {
 	const DURATION_SECONDS = 10;
 	const FADE_SECONDS = 5;
 	let body: FakeElement;
@@ -1216,7 +1336,7 @@ describe("görüntü efekti (slow zoom)", () => {
 		for (let i = 0; i < 10; i++) await Promise.resolve();
 	};
 
-	it("varsayılan efekt \"none\": ne sınıf ne de süre değişkeni eklenir", async () => {
+	it("既定の効果 \"none\" ではクラスも時間変数も付かない", async () => {
 		const { container } = await start({});
 
 		expect(imgOf(container, 0).hasClass(IMAGE_ZOOM_CLASS)).toBe(false);
@@ -1225,7 +1345,7 @@ describe("görüntü efekti (slow zoom)", () => {
 		).toBeUndefined();
 	});
 
-	it("slow-zoom: ilk resme is-zooming eklenir, konteynere duration+fadeTime süresi yazılır", async () => {
+	it("slow-zoom: 最初の画像に is-zooming が付き、コンテナに duration+fadeTime の時間が書かれる", async () => {
 		const { container } = await start({ imageEffect: "slow-zoom" });
 
 		expect(imgOf(container, 0).hasClass(IMAGE_ZOOM_CLASS)).toBe(true);
@@ -1234,7 +1354,7 @@ describe("görüntü efekti (slow zoom)", () => {
 		).toBe(`${DURATION_SECONDS + FADE_SECONDS}s`);
 	});
 
-	it("geçişte yeni resmin img'sine sınıf yeniden eklenir; eski resimde sınıf kalır (fade'de büzüşmez)", async () => {
+	it("切り替えで新しい画像の img にクラスを付け直し、古い画像にはクラスが残る（フェード中に縮まない）", async () => {
 		const { container } = await start({ imageEffect: "slow-zoom" });
 
 		await tick();
@@ -1244,7 +1364,7 @@ describe("görüntü efekti (slow zoom)", () => {
 		expect(imgOf(container, 0).hasClass(IMAGE_ZOOM_CLASS)).toBe(true);
 	});
 
-	it("efekt kapalıyken geçişte de is-zooming eklenmez", async () => {
+	it("効果が無効なら切り替え時にも is-zooming は付かない", async () => {
 		const { container } = await start({ imageEffect: "none" });
 
 		await tick();
@@ -1253,7 +1373,25 @@ describe("görüntü efekti (slow zoom)", () => {
 		expect(imgOf(container, 1).hasClass(IMAGE_ZOOM_CLASS)).toBe(false);
 	});
 
-	it("一時停止中 konteynere is-paused eklenir, devamda kalkar", async () => {
+	it("画像が1枚だけでも、周期ごとに拡大アニメーションをやり直す", async () => {
+		const { container } = await start({
+			imageEffect: "slow-zoom",
+			images: [{ path: "https://example.com/a.jpg", enabled: true }],
+		});
+		const img = imgOf(container, 0);
+		const remove = vi.spyOn(img, "removeClass");
+		const add = vi.spyOn(img, "addClass");
+
+		await tick();
+
+		// 切り替えは起きず画像の読み込みも無いが、クラスは付け直される
+		expect(loads).toHaveLength(0);
+		expect(remove).toHaveBeenCalledWith(IMAGE_ZOOM_CLASS);
+		expect(add).toHaveBeenCalledWith(IMAGE_ZOOM_CLASS);
+		expect(img.hasClass(IMAGE_ZOOM_CLASS)).toBe(true);
+	});
+
+	it("一時停止中はコンテナに is-paused が付き、再開で外れる", async () => {
 		const { plugin, container } = await start({
 			imageEffect: "slow-zoom",
 		});
@@ -1615,10 +1753,12 @@ describe("フォルダ内の変更追従", () => {
 	const loadPlugin = async (
 		images: Record<string, unknown>[],
 		enabled = true,
+		options: FakeVaultOptions = {},
+		useRandomImages = false,
 	) => {
-		const plugin = createPlugin();
+		const plugin = createPlugin(options);
 		vi.spyOn(plugin, "loadData").mockResolvedValue({
-			useRandomImages: false,
+			useRandomImages,
 			enabled,
 			images,
 		});
@@ -1749,8 +1889,57 @@ describe("フォルダ内の変更追従", () => {
 		expect(start).not.toHaveBeenCalled();
 	});
 
+	it("現在のテーマで表示対象外のフォルダ内の変更では作り直さない", async () => {
+		const { start, vaultOn } = await loadPlugin(
+			[
+				{ type: "folder", path: "images", enabled: true, theme: "dark" },
+				{ type: "folder", path: "shared", enabled: true, theme: "both" },
+			],
+			true,
+			{ darkMode: false },
+		);
+		const create = handler(vaultOn, "create");
+		if (!create) throw new Error("create ハンドラがありません");
+
+		// ライトテーマ中は theme: "dark" のフォルダは表示対象外
+		create(makeFile("images/new.png"));
+		vi.advanceTimersByTime(2000);
+		expect(start).not.toHaveBeenCalled();
+
+		// 表示対象のフォルダの変更では従来どおり作り直す
+		create(makeFile("shared/new.png"));
+		vi.advanceTimersByTime(1000);
+		expect(start).toHaveBeenCalledTimes(1);
+	});
+
+	it("ダークテーマでは theme が \"light\" のフォルダ内の変更で作り直さない", async () => {
+		const { start, vaultOn } = await loadPlugin(
+			[{ type: "folder", path: "images", enabled: true, theme: "light" }],
+			true,
+			{ darkMode: true },
+		);
+		const create = handler(vaultOn, "create");
+		if (!create) throw new Error("create ハンドラがありません");
+
+		create(makeFile("images/new.png"));
+		vi.advanceTimersByTime(2000);
+
+		expect(start).not.toHaveBeenCalled();
+	});
+
 	it("スライドショーが無効なら、フォルダ内の変更があっても作り直さない", async () => {
 		const { start, vaultOn } = await loadPlugin(folderImages, false);
+		const create = handler(vaultOn, "create");
+		if (!create) throw new Error("create ハンドラがありません");
+
+		create(makeFile("images/new.png"));
+		vi.advanceTimersByTime(2000);
+
+		expect(start).not.toHaveBeenCalled();
+	});
+
+	it("ランダム画像モードでは、登録フォルダ内の変更があっても作り直さない", async () => {
+		const { start, vaultOn } = await loadPlugin(folderImages, true, {}, true);
 		const create = handler(vaultOn, "create");
 		if (!create) throw new Error("create ハンドラがありません");
 
@@ -1955,6 +2144,50 @@ describe("次へ・前へ・一時停止とシャッフル", () => {
 		// 手動切り替えしても一時停止は継続し、自動では進まない
 		vi.advanceTimersByTime(DURATION_SECONDS * 2000);
 		expect(loads).toHaveLength(1);
+	});
+
+	it("一時停止中に作り直しても一時停止は解除されず、自動切り替えは再開しない", async () => {
+		const { plugin } = await start({
+			useRandomImages: false,
+			images: urlImages,
+		});
+
+		plugin.togglePause();
+		plugin.startSlideshow();
+
+		// 作り直したあとも自動切り替えは止まったまま
+		await tick();
+		await tick();
+		expect(loads).toHaveLength(0);
+
+		// 一時停止は維持されているが、手動の次へは使える
+		const pending = plugin.nextImage();
+		expect(loads[0]!.url).toBe("https://example.com/b.jpg");
+		await settle(0, true);
+		await pending;
+	});
+
+	it("読み込み中に一時停止すると、その読み込みが完了しても画像は切り替わらない", async () => {
+		const { plugin, container } = await start({
+			useRandomImages: false,
+			images: urlImages,
+		});
+
+		// 自動切り替えの読み込みが始まったあとで一時停止する
+		await tick();
+		expect(loads).toHaveLength(1);
+		plugin.togglePause();
+		await settle(0, true);
+
+		// 読み込みは完了したが、一時停止のため表示も番号も進まない
+		expect(visible(container)).toEqual([true, false]);
+
+		// 読み込み中フラグは残らないので、手動の次へはそのまま使える
+		const pending = plugin.nextImage();
+		expect(loads[1]!.url).toBe("https://example.com/b.jpg");
+		await settle(1, true);
+		await pending;
+		expect(visible(container)).toEqual([false, true]);
 	});
 
 	it("動いていないときは次へ・前へ・一時停止を実行しても何もしない", async () => {
@@ -2352,6 +2585,37 @@ describe("画面が見えていない間の停止と再開", () => {
 		await vi.advanceTimersByTimeAsync(DURATION_SECONDS * 3000);
 
 		expect(loads).toHaveLength(0);
+	});
+
+	it("非表示の間はコンテナに is-paused が付き、拡大アニメーションも止まる", async () => {
+		const { layoutReady } = await loadPlugin({
+			imageEffect: "slow-zoom",
+		});
+		layoutReady();
+		const container = body.children[0]!;
+
+		expect(container.hasClass(CONTAINER_PAUSED_CLASS)).toBe(false);
+
+		await hide();
+		expect(container.hasClass(CONTAINER_PAUSED_CLASS)).toBe(true);
+
+		await show();
+		expect(container.hasClass(CONTAINER_PAUSED_CLASS)).toBe(false);
+	});
+
+	it("一時停止したまま非表示になり表示に戻っても、is-paused は付いたまま", async () => {
+		const { plugin, layoutReady } = await loadPlugin({
+			imageEffect: "slow-zoom",
+		});
+		layoutReady();
+		const container = body.children[0]!;
+		plugin.togglePause();
+
+		await hide();
+		expect(container.hasClass(CONTAINER_PAUSED_CLASS)).toBe(true);
+
+		await show();
+		expect(container.hasClass(CONTAINER_PAUSED_CLASS)).toBe(true);
 	});
 
 	it("非表示中に一時停止を解除しても、表示に戻るまでタイマーは動かない", async () => {
