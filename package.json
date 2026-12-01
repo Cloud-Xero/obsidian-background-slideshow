@@ -12,7 +12,7 @@
 		"test": "vitest run"
 	},
 	"keywords": [],
-	"license": "0-BSD",
+	"license": "0BSD",
 	"devDependencies": {
 		"@types/node": "^24.19.4",
 		"esbuild": "0.28.2",
