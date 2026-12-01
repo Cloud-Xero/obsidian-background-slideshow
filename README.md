@@ -67,7 +67,7 @@ Found a bug or have an idea? Please open an issue on GitHub:
 
 This plugin loads background images over the network in the following cases:
 
-- **Use random images** is On (the default): random photos are loaded from [Lorem Picsum](https://picsum.photos) (`picsum.photos`). The images may be delivered from other hosts that Lorem Picsum uses.
+- **Use random images** is On (the default): random photos are loaded from [Lorem Picsum](https://picsum.photos) (`picsum.photos`). The requested image size is matched to your window size and pixel density, so portrait windows get portrait images and high-density screens get sharper images. The images may be delivered from other hosts that Lorem Picsum uses.
 - **Use random images** is Off and you add an image URL: the image is loaded from that URL.
 
 Images from your vault are loaded locally and are never sent anywhere. The plugin does not send telemetry or analytics.

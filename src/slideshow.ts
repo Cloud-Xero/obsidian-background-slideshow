@@ -13,9 +13,52 @@ import { applyImageEffects, removeImageEffects } from "./image-effects";
 // フェードは各レイヤーの transition で行う
 export const LAYER_VISIBLE_CLASS = "is-visible";
 
+// Picsum に要求する画像の各辺の範囲。サービス側の上限を超えないよう収める
+const PICSUM_MIN_EDGE = 320;
+const PICSUM_MAX_EDGE = 5000;
+// 画面の情報が取れないときに使う、従来どおりの要求サイズ
+const FALLBACK_WIDTH = 1920;
+const FALLBACK_HEIGHT = 1080;
+
+// その時点の画面の大きさと画素密度から、Picsum に要求するサイズを計算する。
+// 縦長の画面なら縦長の画像を要求する。window や各値が取れないときは
+// 従来の固定サイズにフォールバックする
+function picsumSize(): { width: number; height: number } {
+	const fallback = { width: FALLBACK_WIDTH, height: FALLBACK_HEIGHT };
+	if (typeof window === "undefined") return fallback;
+	const { innerWidth, innerHeight, devicePixelRatio } = window;
+	if (
+		typeof innerWidth !== "number" ||
+		typeof innerHeight !== "number" ||
+		typeof devicePixelRatio !== "number" ||
+		!Number.isFinite(innerWidth) ||
+		!Number.isFinite(innerHeight) ||
+		!Number.isFinite(devicePixelRatio) ||
+		innerWidth <= 0 ||
+		innerHeight <= 0 ||
+		devicePixelRatio <= 0
+	) {
+		return fallback;
+	}
+	const rawWidth = Math.max(1, Math.round(innerWidth * devicePixelRatio));
+	const rawHeight = Math.max(1, Math.round(innerHeight * devicePixelRatio));
+	// 各辺を独立にクランプすると縦横比が画面とずれ、object-fit: cover で
+	// ずれた分だけ余計にトリミングされる。両辺に共通の倍率を掛けて範囲に収める。
+	// 上限と下限を同時に満たせないほど極端な縦横比では、サービス側の上限を優先する
+	const scale = Math.min(
+		Math.max(1, PICSUM_MIN_EDGE / Math.min(rawWidth, rawHeight)),
+		PICSUM_MAX_EDGE / Math.max(rawWidth, rawHeight),
+	);
+	return {
+		width: Math.round(rawWidth * scale),
+		height: Math.round(rawHeight * scale),
+	};
+}
+
 function generatePicsumUrl(): string {
 	const random = Math.floor(Math.random() * 1000);
-	return `https://picsum.photos/1920/1080?random=${random}`;
+	const { width, height } = picsumSize();
+	return `https://picsum.photos/${width}/${height}?random=${random}`;
 }
 
 // ランダム画像モードで覚えておく表示済み URL の最大件数
