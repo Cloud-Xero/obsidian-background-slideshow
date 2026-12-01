@@ -1,10 +1,14 @@
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync, statSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { DEFAULT_SETTINGS } from "../src/settings";
 
 const readme = readFileSync(new URL("../README.md", import.meta.url), "utf8");
 const read = (path: string) =>
 	readFileSync(new URL(`../${path}`, import.meta.url), "utf8");
+
+// 見出しの行番号を返す（部分文字列ではなく行単位で比較する）
+const headingIndex = (heading: string): number =>
+	readme.split("\n").findIndex((l) => l.trim() === heading);
 
 // 見出しから次の同階層以上の見出しまでを取り出す
 const section = (heading: string): string => {
@@ -48,6 +52,54 @@ describe("README のネットワーク利用とプライバシーの記述", () 
 	it("Vault の画像はローカル読み込みで送信されず、テレメトリも無いと明記している", () => {
 		expect(network).toMatch(/never sent anywhere/);
 		expect(network).toMatch(/does not send telemetry or analytics/);
+	});
+});
+
+describe("README のスクリーンショット", () => {
+	it("## Screenshots セクションが ## Features より前にある", () => {
+		const screenshots = headingIndex("## Screenshots");
+		const features = headingIndex("## Features");
+		expect(screenshots).toBeGreaterThanOrEqual(0);
+		expect(features).toBeGreaterThan(screenshots);
+	});
+
+	it("冒頭（Features より前）に画像が少なくとも1枚ある", () => {
+		const head = readme
+			.split("\n")
+			.slice(0, headingIndex("## Features"))
+			.join("\n");
+		expect(head).toMatch(/!\[[^\]]*\]\(/);
+	});
+
+	it("README が参照する画像ファイルがすべて assets/readme/ に存在する", () => {
+		const urls = [
+			...readme.matchAll(
+				/!\[[^\]]*\]\(https:\/\/raw\.githubusercontent\.com\/Cloud-Xero\/obsidian-background-slideshow\/[^)]+\)/g,
+			),
+		].map((m) => m[0]);
+		expect(urls.length).toBeGreaterThanOrEqual(4);
+		for (const url of urls) {
+			const rel = url.match(/\/(assets\/readme\/[^)]+)\)/)?.[1];
+			expect(rel, `assets/readme/ 配下を指す URL: ${url}`).toBeTruthy();
+			expect(
+				existsSync(new URL(`../${rel}`, import.meta.url)),
+				`画像ファイルが存在しない: ${rel}`,
+			).toBe(true);
+		}
+	});
+
+	it("GIF を含む画像4点の合計サイズが 2MB 以内である", () => {
+		const files = [
+			"assets/readme/hero-light.jpg",
+			"assets/readme/hero-dark.jpg",
+			"assets/readme/settings.jpg",
+			"assets/readme/fade-transition.gif",
+		];
+		const total = files.reduce(
+			(sum, f) => sum + statSync(new URL(`../${f}`, import.meta.url)).size,
+			0,
+		);
+		expect(total).toBeLessThanOrEqual(2 * 1024 * 1024);
 	});
 });
 
