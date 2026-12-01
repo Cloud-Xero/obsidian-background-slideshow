@@ -25,6 +25,8 @@ export interface BackgroundSlideshowSettings {
 	uiOpacity: number;
 	tabOpacity: number;
 	useRandomImages: boolean;
+	imageBlur: number;
+	imageBrightness: number;
 }
 
 export const DEFAULT_SETTINGS: BackgroundSlideshowSettings = {
@@ -36,6 +38,8 @@ export const DEFAULT_SETTINGS: BackgroundSlideshowSettings = {
 	uiOpacity: 0.85,
 	tabOpacity: 0.85,
 	useRandomImages: true,
+	imageBlur: 0,
+	imageBrightness: 1,
 };
 
 // 選んだパスのうち、まだ登録されていないものだけを有効な画像として足す。足した件数を返す
@@ -53,6 +57,12 @@ export function appendNewImages(images: ImageData[], paths: string[]): number {
 
 type SettingKey = keyof BackgroundSlideshowSettings;
 
+const isInRange = (value: unknown, min: number, max: number): boolean =>
+	typeof value === "number" &&
+	Number.isFinite(value) &&
+	value >= min &&
+	value <= max;
+
 const isPositive = (value: number): string | void => {
 	if (Number.isNaN(value) || value <= 0) return "Enter a number greater than 0";
 };
@@ -61,6 +71,27 @@ const isOpacity = (value: number): string | void => {
 	if (Number.isNaN(value) || value < 0 || value > 1)
 		return "Enter a number between 0 and 1";
 };
+
+const isBlur = (value: number): string | void => {
+	if (!isInRange(value, 0, 20)) return "Enter a number between 0 and 20";
+};
+
+const isBrightness = (value: number): string | void => {
+	if (!isInRange(value, 0, 2)) return "Enter a number between 0 and 2";
+};
+
+// data.json の手編集などで範囲外・非数値が保存値に残っているとき既定値へ戻す。
+// 設定画面の validate は入力時にだけ働き、読み込んだ保存値は再検証されない
+export function normalizeImageEffectSettings(
+	settings: BackgroundSlideshowSettings,
+): void {
+	if (!isInRange(settings.imageBlur, 0, 20)) {
+		settings.imageBlur = DEFAULT_SETTINGS.imageBlur;
+	}
+	if (!isInRange(settings.imageBrightness, 0, 2)) {
+		settings.imageBrightness = DEFAULT_SETTINGS.imageBrightness;
+	}
+}
 
 const isUrlPath = (path: string): boolean =>
 	path.startsWith("http://") || path.startsWith("https://");
@@ -183,6 +214,40 @@ export class BackgroundSlideshowSettingTab extends PluginSettingTab {
 			},
 			{
 				type: "group",
+				heading: "Image effects",
+				items: [
+					{
+						name: "Image blur",
+						desc: "Blur applied to the background image in pixels (0–20)",
+						control: {
+							type: "number",
+							key: "imageBlur",
+							placeholder: "0",
+							defaultValue: DEFAULT_SETTINGS.imageBlur,
+							min: 0,
+							max: 20,
+							step: "any",
+							validate: isBlur,
+						},
+					},
+					{
+						name: "Image brightness",
+						desc: "Brightness of the background image (0–2)",
+						control: {
+							type: "number",
+							key: "imageBrightness",
+							placeholder: "1",
+							defaultValue: DEFAULT_SETTINGS.imageBrightness,
+							min: 0,
+							max: 2,
+							step: "any",
+							validate: isBrightness,
+						},
+					},
+				],
+			},
+			{
+				type: "group",
 				heading: "Transparency",
 				items: [
 					{
@@ -262,6 +327,10 @@ export class BackgroundSlideshowSettingTab extends PluginSettingTab {
 			case "uiOpacity":
 			case "tabOpacity":
 				if (settings.enabled) this.plugin.applyTransparency();
+				break;
+			case "imageBlur":
+			case "imageBrightness":
+				if (settings.enabled) this.plugin.applyImageEffects();
 				break;
 			default:
 				break;

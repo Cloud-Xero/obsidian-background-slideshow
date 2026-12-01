@@ -3,6 +3,7 @@ import type { BackgroundSlideshowSettings } from "./settings";
 import { loadImage } from "./image-loader";
 import { findVaultFile } from "./vault-file";
 import { applyTransparency, removeTransparency } from "./transparency";
+import { applyImageEffects, removeImageEffects } from "./image-effects";
 
 // 表示中のレイヤーに付けるクラス。不透明度は styles.css 側で切り替え、
 // フェードは各レイヤーの transition で行う
@@ -100,6 +101,7 @@ export class Slideshow {
 		});
 
 		applyTransparency(this.settings);
+		applyImageEffects(this.settings);
 		this.activeLayerIndex = 0;
 		this.currentImageIndex = 0;
 		this.startTimer();
@@ -167,5 +169,6 @@ export class Slideshow {
 		this.layers = [];
 		this.imageUrls = [];
 		removeTransparency();
+		removeImageEffects();
 	}
 }

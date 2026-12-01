@@ -37,4 +37,24 @@ describe("styles.css", () => {
 			expect(selector).not.toContain(boosted);
 		}
 	});
+
+	it("背景画像に CSS 変数のぼかし・明るさを適用し、ぼかし分だけ四辺にはみ出させる", () => {
+		const image = rules.find(
+			(r) => r.selector === ".background-slideshow-image",
+		);
+		expect(image).toBeTruthy();
+		expect(image!.body).toMatch(
+			/filter:\s*blur\(var\(--background-slideshow-blur,\s*0px\)\)/,
+		);
+		expect(image!.body).toMatch(
+			/brightness\(var\(--background-slideshow-brightness,\s*1\)\)/,
+		);
+		// 端の透けを隠す張り出しは画面サイズに依らずぼかし量に比例させる
+		expect(image!.body).toMatch(
+			/margin:\s*calc\(-1 \* var\(--background-slideshow-blur,\s*0px\)\)/,
+		);
+		expect(image!.body).toMatch(
+			/width:\s*calc\(100% \+ 2 \* var\(--background-slideshow-blur,\s*0px\)\)/,
+		);
+	});
 });

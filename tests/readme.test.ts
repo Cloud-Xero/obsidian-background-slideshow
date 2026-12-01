@@ -103,6 +103,23 @@ describe("README のスクリーンショット", () => {
 	});
 });
 
+describe("README の Settings の表", () => {
+	const settings = section("## Settings");
+
+	it("画像のぼかしと明るさの行があり、既定値が実装の既定値と一致する", () => {
+		expect(settings).toMatch(/\|\s*Image blur\s*\|[^|]*\|\s*0\s*\|/);
+		expect(settings).toMatch(/\|\s*Image brightness\s*\|[^|]*\|\s*1\s*\|/);
+		expect(DEFAULT_SETTINGS.imageBlur).toBe(0);
+		expect(DEFAULT_SETTINGS.imageBrightness).toBe(1);
+	});
+
+	it("表の設定名が設定画面の実際のラベルに存在する", () => {
+		const src = read("src/settings.ts");
+		expect(src).toContain('name: "Image blur"');
+		expect(src).toContain('name: "Image brightness"');
+	});
+});
+
 describe("README の Vault ファイル一覧の記述", () => {
 	const vaultList = section("### Vault file list");
 

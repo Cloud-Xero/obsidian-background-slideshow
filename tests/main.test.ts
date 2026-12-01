@@ -182,6 +182,49 @@ describe("loadSettings", () => {
 
 		expect(second.settings.images).toEqual([]);
 	});
+
+	it("保存値のぼかし・明るさが範囲内なら、そのまま使う", async () => {
+		const plugin = createPlugin();
+		vi.spyOn(plugin, "loadData").mockResolvedValue({
+			imageBlur: 20,
+			imageBrightness: 0,
+		});
+
+		await plugin.loadSettings();
+
+		expect(plugin.settings.imageBlur).toBe(20);
+		expect(plugin.settings.imageBrightness).toBe(0);
+	});
+
+	it("保存値のぼかし・明るさが範囲外や非数値なら、既定値に戻す", async () => {
+		const plugin = createPlugin();
+		vi.spyOn(plugin, "loadData").mockResolvedValue({
+			imageBlur: "10px",
+			imageBrightness: 99,
+		});
+
+		await plugin.loadSettings();
+
+		expect(plugin.settings.imageBlur).toBe(DEFAULT_SETTINGS.imageBlur);
+		expect(plugin.settings.imageBrightness).toBe(
+			DEFAULT_SETTINGS.imageBrightness,
+		);
+	});
+
+	it("保存値のぼかし・明るさが負数や NaN なら、既定値に戻す", async () => {
+		const plugin = createPlugin();
+		vi.spyOn(plugin, "loadData").mockResolvedValue({
+			imageBlur: -1,
+			imageBrightness: Number.NaN,
+		});
+
+		await plugin.loadSettings();
+
+		expect(plugin.settings.imageBlur).toBe(DEFAULT_SETTINGS.imageBlur);
+		expect(plugin.settings.imageBrightness).toBe(
+			DEFAULT_SETTINGS.imageBrightness,
+		);
+	});
 });
 
 describe("getImageUrls", () => {
@@ -357,16 +400,22 @@ describe("スライドの切り替え", () => {
 		createDiv: () => FakeElement;
 	};
 	let loads: Deferred[];
+	let bodyVars: Map<string, string>;
 
 	beforeEach(() => {
 		vi.useFakeTimers();
+		bodyVars = new Map();
 		body = Object.assign(new FakeElement("body"), {
 			classList: { add: () => {}, remove: () => {} },
 			createDiv: () => new FakeElement("div"),
 		});
 		body.style = Object.assign(body.style, {
-			setProperty: () => {},
-			removeProperty: () => {},
+			setProperty: (n: string, v: string) => {
+				bodyVars.set(n, v);
+			},
+			removeProperty: (n: string) => {
+				bodyVars.delete(n);
+			},
 		});
 		stubDom(body);
 		vi.stubGlobal("window", globalThis);
@@ -613,6 +662,30 @@ describe("スライドの切り替え", () => {
 		expect(third.children).toHaveLength(2);
 		expect(revoke).not.toHaveBeenCalled();
 		revoke.mockRestore();
+	});
+
+	it("開始すると画像効果の CSS 変数を設定し、停止すると消す", async () => {
+		const { plugin } = await start({
+			useRandomImages: false,
+			images: urlImages,
+			imageBlur: 10,
+			imageBrightness: 0.5,
+		});
+
+		expect(bodyVars.get("--background-slideshow-blur")).toBe("10px");
+		expect(bodyVars.get("--background-slideshow-brightness")).toBe("0.5");
+
+		plugin.stopSlideshow();
+
+		expect(bodyVars.has("--background-slideshow-blur")).toBe(false);
+		expect(bodyVars.has("--background-slideshow-brightness")).toBe(false);
+	});
+
+	it("画像が0枚ならコンテナを作らず、画像効果の CSS 変数も設定しない", async () => {
+		await start({ useRandomImages: false, images: [] });
+
+		expect(body.children).toHaveLength(0);
+		expect(bodyVars.has("--background-slideshow-blur")).toBe(false);
 	});
 });
 

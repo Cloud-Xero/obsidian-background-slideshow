@@ -37,6 +37,8 @@ An [Obsidian](https://obsidian.md) plugin that displays background image slidesh
 | Duration (seconds) | How long each image is displayed | 60 |
 | Fade time (seconds) | Duration of fade transition | 5 |
 | Use random images | Use random photos from Lorem Picsum | On |
+| Image blur | Blur applied to the background image in pixels (0–20) | 0 |
+| Image brightness | Brightness of the background image (0–2) | 1 |
 | Pane opacity | Opacity of editor pane backgrounds | 0.85 |
 | UI opacity | Opacity of UI element backgrounds | 0.85 |
 | Tab opacity | Opacity of tab backgrounds | 0.85 |
