@@ -134,6 +134,8 @@ export class Slideshow {
 	}
 
 	start(): void {
+		// 一時停止中に再起動しても自動切り替えを再開しないよう、stop() が戻す前に退避する
+		const wasPaused = this.paused;
 		this.stop();
 
 		// 非表示の間は開始だけ覚えておき、コンテナも最初の画像読み込みも
@@ -172,7 +174,9 @@ export class Slideshow {
 		applyImageEffects(this.settings);
 		this.activeLayerIndex = 0;
 		this.currentImageIndex = 0;
-		this.startTimer();
+		// 一時停止中の再起動なら一時停止を維持し、切り替えタイマーは張らない
+		this.paused = wasPaused;
+		if (!wasPaused) this.startTimer();
 	}
 
 	private startTimer() {
@@ -215,6 +219,9 @@ export class Slideshow {
 		this.paused = !this.paused;
 		if (this.paused) {
 			this.stopTimer();
+			// 読み込み中の画像が一時停止直後に切り替わらないよう、進行中の読み込みを無効にする
+			this.generation++;
+			this.isLoading = false;
 		} else if (this.visible) {
 			this.startTimer();
 		}
