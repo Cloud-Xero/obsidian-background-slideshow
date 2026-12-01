@@ -1,5 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { TFile, type App, type Setting, type SettingGroup } from "obsidian";
+import {
+	TFile,
+	TFolder,
+	type App,
+	type Setting,
+	type SettingGroup,
+} from "obsidian";
 import type BackgroundSlideshowPlugin from "../src/main";
 import {
 	appendNewImages,
@@ -75,8 +81,9 @@ class FakeSetting {
 	}
 }
 
-// Vault にあるファイルの一覧。ここに無いローカル画像は「Not found」になる
+// Vault にあるファイル・フォルダの一覧。ここに無いものは「Not found」になる
 const vaultPaths = ["images/red.png", "images/green.png", "images/blue.png"];
+const vaultFolderPaths = ["images"];
 const fakeApp = {
 	vault: {
 		getAbstractFileByPath: (path: string) => {
@@ -84,6 +91,12 @@ const fakeApp = {
 			const file = new TFile();
 			file.path = path;
 			return file;
+		},
+		getFolderByPath: (path: string) => {
+			if (!vaultFolderPaths.includes(path)) return null;
+			const folder = new TFolder();
+			folder.path = path;
+			return folder;
 		},
 	},
 } as unknown as App;
@@ -135,7 +148,7 @@ describe("画像パスの入力", () => {
 	});
 
 	it("連続して入力しても、入力が止まるまで保存もスライドショーの作り直しもしない", async () => {
-		const { plugin, setting } = setup([{ path: "", enabled: true }]);
+		const { plugin, setting } = setup([{ type: "file", path: "", enabled: true }]);
 
 		for (const value of ["i", "im", "img", "img/", "img/a.png"]) {
 			setting.text.input(value);
@@ -148,7 +161,7 @@ describe("画像パスの入力", () => {
 	});
 
 	it("最後の入力から1秒たつと、1回だけ保存してスライドショーを作り直す", async () => {
-		const { plugin, setting } = setup([{ path: "", enabled: true }]);
+		const { plugin, setting } = setup([{ type: "file", path: "", enabled: true }]);
 
 		setting.text.input("a");
 		setting.text.input("a.png");
@@ -161,7 +174,7 @@ describe("画像パスの入力", () => {
 	});
 
 	it("入力のたびに待ち時間が延びる", async () => {
-		const { plugin, setting } = setup([{ path: "", enabled: true }]);
+		const { plugin, setting } = setup([{ type: "file", path: "", enabled: true }]);
 
 		setting.text.input("a");
 		await vi.advanceTimersByTimeAsync(600);
@@ -174,7 +187,7 @@ describe("画像パスの入力", () => {
 	});
 
 	it("スライドショーが無効なら、保存だけしてスライドショーは作り直さない", async () => {
-		const { plugin, setting } = setup([{ path: "", enabled: true }], {
+		const { plugin, setting } = setup([{ type: "file", path: "", enabled: true }], {
 			enabled: false,
 		});
 
@@ -186,7 +199,7 @@ describe("画像パスの入力", () => {
 	});
 
 	it("プレースホルダーは入力に合わせてすぐ変わり、見出しは保存されるまで変わらない", async () => {
-		const { setting } = setup([{ path: "images/red.png", enabled: true }]);
+		const { setting } = setup([{ type: "file", path: "images/red.png", enabled: true }]);
 		expect(setting.name).toBe("✓ Local - red.png");
 		expect(setting.text.placeholder).toBe("path/to/image.png");
 
@@ -209,14 +222,14 @@ describe("画像の見出しの Not found 表示", () => {
 	});
 
 	it("Vault に無いローカル画像の見出しには Not found が付く", () => {
-		const { setting } = setup([{ path: "images/missing.png", enabled: true }]);
+		const { setting } = setup([{ type: "file", path: "images/missing.png", enabled: true }]);
 
 		expect(setting.name).toBe("✓ Local - missing.png (Not found)");
 	});
 
 	it("Vault にあるローカル画像と URL の画像には Not found が付かない", () => {
-		const local = setup([{ path: "images/red.png", enabled: true }]).setting;
-		const url = setup([{ path: "https://example.com/blue.jpg", enabled: true }])
+		const local = setup([{ type: "file", path: "images/red.png", enabled: true }]).setting;
+		const url = setup([{ type: "file", path: "https://example.com/blue.jpg", enabled: true }])
 			.setting;
 
 		expect(local.name).toBe("✓ Local - red.png");
@@ -224,13 +237,40 @@ describe("画像の見出しの Not found 表示", () => {
 	});
 
 	it("存在しないパスを直して保存すると、見出しの Not found が消える", async () => {
-		const { setting } = setup([{ path: "images/missing.png", enabled: true }]);
+		const { setting } = setup([{ type: "file", path: "images/missing.png", enabled: true }]);
 
 		setting.text.input("images/red.png");
 		expect(setting.name).toBe("✓ Local - missing.png (Not found)");
 
 		await vi.advanceTimersByTimeAsync(1000);
 		expect(setting.name).toBe("✓ Local - red.png");
+	});
+});
+
+describe("フォルダの見出し", () => {
+	beforeEach(() => {
+		vi.useFakeTimers();
+	});
+
+	afterEach(() => {
+		vi.useRealTimers();
+	});
+
+	it("フォルダの項目は Folder と表示し、プレースホルダーはフォルダ用になる", () => {
+		const { setting } = setup([
+			{ type: "folder", path: "images", enabled: true },
+		]);
+
+		expect(setting.name).toBe("✓ Folder - images");
+		expect(setting.text.placeholder).toBe("path/to/folder");
+	});
+
+	it("Vault に無いフォルダの見出しには Not found が付く", () => {
+		const { setting } = setup([
+			{ type: "folder", path: "missing", enabled: true },
+		]);
+
+		expect(setting.name).toBe("✓ Folder - missing (Not found)");
 	});
 });
 
@@ -244,7 +284,7 @@ describe("設定画面を閉じたとき", () => {
 	});
 
 	it("待ち中の保存があれば、1秒を待たずにすぐ保存する", async () => {
-		const { plugin, tab, setting } = setup([{ path: "", enabled: true }]);
+		const { plugin, tab, setting } = setup([{ type: "file", path: "", enabled: true }]);
 
 		setting.text.input("a.png");
 		tab.hide();
@@ -259,7 +299,7 @@ describe("設定画面を閉じたとき", () => {
 	});
 
 	it("待ち中の保存がなければ、何もしない", async () => {
-		const { plugin, tab } = setup([{ path: "a.png", enabled: true }]);
+		const { plugin, tab } = setup([{ type: "file", path: "a.png", enabled: true }]);
 
 		tab.hide();
 		await vi.advanceTimersByTimeAsync(1000);
@@ -279,7 +319,7 @@ describe("画像の有効・無効のトグル", () => {
 	});
 
 	it("切り替えるとすぐ保存し、見出しの ✓ / ✗ も変わる", async () => {
-		const { plugin, setting } = setup([{ path: "images/red.png", enabled: true }]);
+		const { plugin, setting } = setup([{ type: "file", path: "images/red.png", enabled: true }]);
 
 		await setting.toggle.click(false);
 
@@ -289,8 +329,20 @@ describe("画像の有効・無効のトグル", () => {
 		expect(plugin.startSlideshow).toHaveBeenCalledTimes(1);
 	});
 
+	it("行の削除直後など index にデータが無いときも、見出しは切替後の値で描く", async () => {
+		const { plugin, setting } = setup([
+			{ type: "file", path: "images/red.png", enabled: true },
+		]);
+
+		// 並び替え・削除の直後のように、index の要素が無い状態で切り替える
+		plugin.settings.images.splice(0, 1);
+		await setting.toggle.click(false);
+
+		expect(setting.name).toBe("✗ Local - red.png");
+	});
+
 	it("パスの入力直後に切り替えても、保存と作り直しは1回だけ", async () => {
-		const { plugin, setting } = setup([{ path: "", enabled: true }]);
+		const { plugin, setting } = setup([{ type: "file", path: "", enabled: true }]);
 
 		setting.text.input("images/red.png");
 		await setting.toggle.click(false);
@@ -300,6 +352,7 @@ describe("画像の有効・無効のトグル", () => {
 		expect(plugin.startSlideshow).toHaveBeenCalledTimes(1);
 		// パスの変更もトグルの保存に含まれている
 		expect(plugin.settings.images[0]).toEqual({
+			type: "file",
 			path: "images/red.png",
 			enabled: false,
 		});
@@ -309,21 +362,30 @@ describe("画像の有効・無効のトグル", () => {
 
 describe("Vault から選んだ画像の追加（appendNewImages）", () => {
 	it("登録済みのパスは足さず、新しいパスだけを有効な状態で足す", () => {
-		const images: ImageData[] = [{ path: "images/red.png", enabled: false }];
+		const images: ImageData[] = [
+			{ type: "file", path: "images/red.png", enabled: false },
+		];
 
-		const added = appendNewImages(images, ["images/red.png", "images/blue.png"]);
+		const added = appendNewImages(images, [
+			{ type: "file", path: "images/red.png" },
+			{ type: "file", path: "images/blue.png" },
+		]);
 
 		expect(added).toBe(1);
 		expect(images).toEqual([
-			{ path: "images/red.png", enabled: false },
-			{ path: "images/blue.png", enabled: true },
+			{ type: "file", path: "images/red.png", enabled: false },
+			{ type: "file", path: "images/blue.png", enabled: true },
 		]);
 	});
 
 	it("同じパスを一度に複数渡しても1件だけ足す", () => {
 		const images: ImageData[] = [];
 
-		const added = appendNewImages(images, ["a.png", "a.png", "b.png"]);
+		const added = appendNewImages(images, [
+			{ type: "file", path: "a.png" },
+			{ type: "file", path: "a.png" },
+			{ type: "file", path: "b.png" },
+		]);
 
 		expect(added).toBe(2);
 		expect(images.map((image) => image.path)).toEqual(["a.png", "b.png"]);
@@ -332,18 +394,31 @@ describe("Vault から選んだ画像の追加（appendNewImages）", () => {
 	it("同じ画像をもう一度追加しても、画像リストに重複が増えない", () => {
 		const images: ImageData[] = [];
 
-		appendNewImages(images, ["a.png"]);
-		const added = appendNewImages(images, ["a.png"]);
+		appendNewImages(images, [{ type: "file", path: "a.png" }]);
+		const added = appendNewImages(images, [{ type: "file", path: "a.png" }]);
 
 		expect(added).toBe(0);
 		expect(images).toHaveLength(1);
+	});
+
+	it("フォルダの項目を種別付きで足せる", () => {
+		const images: ImageData[] = [];
+
+		const added = appendNewImages(images, [
+			{ type: "folder", path: "images" },
+		]);
+
+		expect(added).toBe(1);
+		expect(images).toEqual([
+			{ type: "folder", path: "images", enabled: true },
+		]);
 	});
 });
 
 describe("ランダム画像の設定（useRandomImages）", () => {
 	// refreshDomState は Obsidian 本体の機能なので、モックには無い。呼ばれたかだけ見る
 	const setupTab = (enabled: boolean, useRandomImages: boolean) => {
-		const { plugin, tab } = setup([{ path: "a.png", enabled: true }], {
+		const { plugin, tab } = setup([{ type: "file", path: "a.png", enabled: true }], {
 			enabled,
 			useRandomImages,
 		});
@@ -396,7 +471,7 @@ describe("ランダム画像の設定（useRandomImages）", () => {
 
 describe("画像効果の設定（Image effects）", () => {
 	const numberControlOf = (name: string) => {
-		const { tab } = setup([{ path: "a.png", enabled: true }]);
+		const { tab } = setup([{ type: "file", path: "a.png", enabled: true }]);
 		const group = tab
 			.getSettingDefinitions()
 			.find(
@@ -452,7 +527,7 @@ describe("画像効果の設定（Image effects）", () => {
 	});
 
 	it("値を変えると保存し、表示中のスライドショーにすぐ反映する", async () => {
-		const { plugin, tab } = setup([{ path: "a.png", enabled: true }], {
+		const { plugin, tab } = setup([{ type: "file", path: "a.png", enabled: true }], {
 			enabled: true,
 		});
 
@@ -466,7 +541,7 @@ describe("画像効果の設定（Image effects）", () => {
 	});
 
 	it("スライドショーが無効なら、保存だけして反映はしない", async () => {
-		const { plugin, tab } = setup([{ path: "a.png", enabled: true }], {
+		const { plugin, tab } = setup([{ type: "file", path: "a.png", enabled: true }], {
 			enabled: false,
 		});
 

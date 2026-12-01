@@ -1,7 +1,11 @@
 import type { App } from "obsidian";
 import type { BackgroundSlideshowSettings } from "./settings";
 import { loadImage } from "./image-loader";
-import { findVaultFile } from "./vault-file";
+import {
+	collectFolderImages,
+	findVaultFile,
+	findVaultFolder,
+} from "./vault-file";
 import { applyTransparency, removeTransparency } from "./transparency";
 import { applyImageEffects, removeImageEffects } from "./image-effects";
 
@@ -44,18 +48,49 @@ export class Slideshow {
 		}
 
 		const urls: string[] = [];
+		// ファイル指定とフォルダ展開で同じ画像が重ならないよう、追加済みの Vault パスを覚えておく
+		const seenVaultPaths = new Set<string>();
 		for (const imageData of this.settings.images) {
 			if (!imageData.enabled) continue;
 
 			const imagePath = imageData.path;
-			if (imagePath.startsWith("http://") || imagePath.startsWith("https://")) {
+			if (imageData.type === "folder") {
+				try {
+					// フォルダとそのサブフォルダにある画像をパス順に追加する
+					const folder = findVaultFolder(this.app, imagePath);
+					if (!folder) {
+						console.warn(
+							"[BackgroundSlideshow] Folder not found in vault, skipping:",
+							imagePath,
+						);
+						continue;
+					}
+					for (const file of collectFolderImages(folder)) {
+						if (seenVaultPaths.has(file.path)) continue;
+						seenVaultPaths.add(file.path);
+						urls.push(this.app.vault.getResourcePath(file));
+					}
+				} catch (error) {
+					console.warn(
+						"[BackgroundSlideshow] Failed to read folder:",
+						imagePath,
+						error,
+					);
+				}
+			} else if (
+				imagePath.startsWith("http://") ||
+				imagePath.startsWith("https://")
+			) {
 				urls.push(imagePath);
 			} else {
 				try {
 					// Vault の外のファイルは読まない。見つからないものは警告して飛ばす
 					const file = findVaultFile(this.app, imagePath);
 					if (file) {
-						urls.push(this.app.vault.getResourcePath(file));
+						if (!seenVaultPaths.has(file.path)) {
+							seenVaultPaths.add(file.path);
+							urls.push(this.app.vault.getResourcePath(file));
+						}
 					} else {
 						console.warn(
 							"[BackgroundSlideshow] Image not found in vault, skipping:",

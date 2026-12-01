@@ -41,6 +41,14 @@ export class TFile extends TAbstractFile {
 	extension = "";
 }
 
+export class TFolder extends TAbstractFile {
+	children: TAbstractFile[] = [];
+
+	isRoot(): boolean {
+		return this.path === "" || this.path === "/";
+	}
+}
+
 export class SettingTab {}
 
 export class PluginSettingTab extends SettingTab {
