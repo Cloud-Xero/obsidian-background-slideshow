@@ -57,4 +57,40 @@ describe("styles.css", () => {
 			/width:\s*calc\(100% \+ 2 \* var\(--background-slideshow-blur,\s*0px\)\)/,
 		);
 	});
+
+	it("img の transform は拡大アニメーション専用（ルールには transform を持たない）", () => {
+		const image = rules.find(
+			(r) => r.selector === ".background-slideshow-image",
+		);
+		expect(image!.body).not.toContain("transform");
+	});
+
+	it("slow-zoom: keyframes・is-zooming のアニメーション・時間変数がある", () => {
+		expect(css).toContain("@keyframes background-slideshow-zoom");
+		expect(css).toMatch(/to\s*{\s*transform:\s*scale\(1\.08\)/);
+		const zooming = rules.find(
+			(r) => r.selector === ".background-slideshow-image.is-zooming",
+		);
+		expect(zooming).toBeTruthy();
+		expect(zooming!.body).toMatch(
+			/animation:\s*background-slideshow-zoom\s+var\(--background-slideshow-zoom-duration,\s*\d+s\)\s+linear\s+forwards/,
+		);
+	});
+
+	it("一時停止中は拡大アニメーションも止まる (is-paused → animation-play-state)", () => {
+		const paused = rules.find(
+			(r) =>
+				r.selector ===
+				".background-slideshow-container.is-paused .background-slideshow-image.is-zooming",
+		);
+		expect(paused).toBeTruthy();
+		expect(paused!.body).toMatch(/animation-play-state:\s*paused/);
+	});
+
+	it("OS の視覚効果削減が有効なら拡大は適用されない (prefers-reduced-motion)", () => {
+		expect(css).toContain("@media (prefers-reduced-motion: reduce)");
+		expect(css).toMatch(
+			/prefers-reduced-motion:\s*reduce\)\s*{\s*\.background-slideshow-image\.is-zooming\s*{\s*animation:\s*none/,
+		);
+	});
 });

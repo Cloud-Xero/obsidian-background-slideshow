@@ -682,3 +682,59 @@ describe("画像効果の設定（Image effects）", () => {
 		expect(plugin.applyImageEffects).not.toHaveBeenCalled();
 	});
 });
+
+describe("画像効果の選択 (imageEffect)", () => {
+	const findEffectItem = (tab: BackgroundSlideshowSettingTab) => {
+		const group = tab
+			.getSettingDefinitions()
+			.find(
+				(item) =>
+					"type" in item &&
+					item.type === "group" &&
+					item.heading === "Image effects",
+			);
+		if (!group || !("items" in group) || !group.items) {
+			throw new Error("Image effects グループが見つかりません");
+		}
+		return group.items.find((i) => "name" in i && i.name === "Image effect");
+	};
+
+	it("Image effects グループに None / Slow zoom のドロップダウンがあり、既定値は none", () => {
+		const { tab } = setup([{ type: "file", path: "a.png", enabled: true, theme: "both" }]);
+		const item = findEffectItem(tab);
+		if (!item || !("control" in item)) throw new Error("Image effect 設定項目が見つかりません");
+		const control = item.control;
+		if (!control || control.type !== "dropdown") {
+			throw new Error("Image effect は dropdown ではありません");
+		}
+
+		expect(control.options).toEqual({
+			none: "None",
+			"slow-zoom": "Slow zoom",
+		});
+		expect(DEFAULT_SETTINGS.imageEffect).toBe("none");
+	});
+
+	it("値を変えると保存し、スライドショーを再起動する", async () => {
+		const { plugin, tab } = setup([{ type: "file", path: "a.png", enabled: true, theme: "both" }], {
+			enabled: true,
+		});
+
+		await tab.setControlValue("imageEffect", "slow-zoom");
+
+		expect(plugin.settings.imageEffect).toBe("slow-zoom");
+		expect(plugin.saveSettings).toHaveBeenCalledTimes(1);
+		expect(plugin.startSlideshow).toHaveBeenCalledTimes(1);
+	});
+
+	it("スライドショーが無効なら、値を変えても保存だけする", async () => {
+		const { plugin, tab } = setup([{ type: "file", path: "a.png", enabled: true, theme: "both" }], {
+			enabled: false,
+		});
+
+		await tab.setControlValue("imageEffect", "slow-zoom");
+
+		expect(plugin.saveSettings).toHaveBeenCalledTimes(1);
+		expect(plugin.startSlideshow).not.toHaveBeenCalled();
+	});
+});

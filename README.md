@@ -22,6 +22,7 @@ An [Obsidian](https://obsidian.md) plugin that displays background image slidesh
 - Drag & drop image reordering
 - Toggle on/off via command palette
 - Pauses while the window is hidden or unfocused, so no images are switched or downloaded in the background
+- Optional slow-zoom (Ken Burns) effect while an image is displayed; disabled automatically when the OS "reduce motion" setting is on
 
 ## Usage
 
@@ -44,6 +45,7 @@ In manual mode, each image or folder entry has a theme dropdown: **Both themes**
 | Shuffle images | Play registered images in a shuffled order (manual mode only) | Off |
 | Image blur | Blur applied to the background image in pixels (0–20) | 0 |
 | Image brightness | Brightness of the background image (0–2) | 1 |
+| Image effect | Effect applied while an image is displayed — None or Slow zoom | None |
 | Pane opacity | Opacity of editor pane backgrounds | 0.85 |
 | UI opacity | Opacity of UI element backgrounds | 0.85 |
 | Tab opacity | Opacity of tab backgrounds | 0.85 |

@@ -7,7 +7,11 @@ import {
 	type TAbstractFile,
 } from "obsidian";
 import BackgroundSlideshowPlugin from "../src/main";
-import { LAYER_VISIBLE_CLASS } from "../src/slideshow";
+import {
+	CONTAINER_PAUSED_CLASS,
+	IMAGE_ZOOM_CLASS,
+	LAYER_VISIBLE_CLASS,
+} from "../src/slideshow";
 import { loadImage } from "../src/image-loader";
 import { DEFAULT_SETTINGS, type ImageData } from "../src/settings";
 
@@ -1200,6 +1204,142 @@ describe("スライドの切り替え", () => {
 
 		expect(body.children).toHaveLength(0);
 		expect(bodyVars.has("--background-slideshow-blur")).toBe(false);
+	});
+});
+
+describe("画像効果 (slow zoom)", () => {
+	const DURATION_SECONDS = 10;
+	const FADE_SECONDS = 5;
+	let body: FakeElement;
+	let loads: Deferred[];
+
+	beforeEach(() => {
+		vi.useFakeTimers();
+		body = Object.assign(new FakeElement("body"), {
+			classList: { add: () => {}, remove: () => {} },
+			createDiv: () => new FakeElement("div"),
+		});
+		body.style = Object.assign(body.style, {
+			setProperty: () => {},
+			removeProperty: () => {},
+		});
+		stubDom(body);
+		vi.stubGlobal("window", globalThis);
+		vi.stubGlobal("getComputedStyle", () => ({
+			backgroundColor: "rgb(1, 2, 3)",
+		}));
+
+		loads = [];
+		vi.mocked(loadImage).mockReset();
+		vi.mocked(loadImage).mockImplementation(
+			(img, url) =>
+				new Promise<boolean>((resolve) => {
+					(img as unknown as FakeElement).src = url;
+					loads.push({ url, resolve });
+				}),
+		);
+	});
+
+	afterEach(() => {
+		vi.useRealTimers();
+		vi.unstubAllGlobals();
+	});
+
+	const start = async (data: Record<string, unknown>) => {
+		const plugin = createPlugin();
+		vi.spyOn(plugin, "loadData").mockResolvedValue({
+			duration: DURATION_SECONDS,
+			fadeTime: FADE_SECONDS,
+			useRandomImages: false,
+			images: [
+				{ path: "https://example.com/a.jpg", enabled: true },
+				{ path: "https://example.com/b.jpg", enabled: true },
+			],
+			...data,
+		});
+		await plugin.loadSettings();
+		plugin.startSlideshow();
+		return { plugin, container: body.children[0]! };
+	};
+
+	const imgOf = (container: FakeElement, layerIndex: number) =>
+		container.children[layerIndex]!.querySelector("img")!;
+
+	const tick = async () => {
+		vi.advanceTimersByTime(DURATION_SECONDS * 1000);
+		await Promise.resolve();
+	};
+	const settle = async (index: number, ok: boolean) => {
+		loads[index]!.resolve(ok);
+		await Promise.resolve();
+		await Promise.resolve();
+	};
+
+	it("既定の効果 \"none\" ではクラスも時間変数も付かない", async () => {
+		const { container } = await start({});
+
+		expect(imgOf(container, 0).hasClass(IMAGE_ZOOM_CLASS)).toBe(false);
+		expect(
+			container.style["--background-slideshow-zoom-duration"],
+		).toBeUndefined();
+	});
+
+	it("slow-zoom: 最初の画像に is-zooming が付き、コンテナに duration+fadeTime の時間が書かれる", async () => {
+		const { container } = await start({ imageEffect: "slow-zoom" });
+
+		expect(imgOf(container, 0).hasClass(IMAGE_ZOOM_CLASS)).toBe(true);
+		expect(
+			container.style["--background-slideshow-zoom-duration"],
+		).toBe(`${DURATION_SECONDS + FADE_SECONDS}s`);
+	});
+
+	it("切り替えで新しい画像の img にクラスを付け直し、古い画像にはクラスが残る（フェード中に縮まない）", async () => {
+		const { container } = await start({ imageEffect: "slow-zoom" });
+
+		await tick();
+		await settle(0, true);
+
+		expect(imgOf(container, 1).hasClass(IMAGE_ZOOM_CLASS)).toBe(true);
+		expect(imgOf(container, 0).hasClass(IMAGE_ZOOM_CLASS)).toBe(true);
+	});
+
+	it("効果が無効なら切り替え時にも is-zooming は付かない", async () => {
+		const { container } = await start({ imageEffect: "none" });
+
+		await tick();
+		await settle(0, true);
+
+		expect(imgOf(container, 1).hasClass(IMAGE_ZOOM_CLASS)).toBe(false);
+	});
+
+	it("画像が1枚だけでも、周期ごとに拡大アニメーションをやり直す", async () => {
+		const { container } = await start({
+			imageEffect: "slow-zoom",
+			images: [{ path: "https://example.com/a.jpg", enabled: true }],
+		});
+		const img = imgOf(container, 0);
+		const remove = vi.spyOn(img, "removeClass");
+		const add = vi.spyOn(img, "addClass");
+
+		await tick();
+
+		// 切り替えは起きず画像の読み込みも無いが、クラスは付け直される
+		expect(loads).toHaveLength(0);
+		expect(remove).toHaveBeenCalledWith(IMAGE_ZOOM_CLASS);
+		expect(add).toHaveBeenCalledWith(IMAGE_ZOOM_CLASS);
+		expect(img.hasClass(IMAGE_ZOOM_CLASS)).toBe(true);
+	});
+
+	it("一時停止中はコンテナに is-paused が付き、再開で外れる", async () => {
+		const { plugin, container } = await start({
+			imageEffect: "slow-zoom",
+		});
+
+		plugin.togglePause();
+		expect(container.hasClass(CONTAINER_PAUSED_CLASS)).toBe(true);
+
+		plugin.togglePause();
+		expect(container.hasClass(CONTAINER_PAUSED_CLASS)).toBe(false);
 	});
 });
 
@@ -2398,6 +2538,37 @@ describe("画面が見えていない間の停止と再開", () => {
 		await vi.advanceTimersByTimeAsync(DURATION_SECONDS * 3000);
 
 		expect(loads).toHaveLength(0);
+	});
+
+	it("非表示の間はコンテナに is-paused が付き、拡大アニメーションも止まる", async () => {
+		const { layoutReady, handlers } = await loadPlugin({
+			imageEffect: "slow-zoom",
+		});
+		layoutReady();
+		const container = body.children[0]!;
+
+		expect(container.hasClass(CONTAINER_PAUSED_CLASS)).toBe(false);
+
+		await hide(handlers);
+		expect(container.hasClass(CONTAINER_PAUSED_CLASS)).toBe(true);
+
+		await show(handlers);
+		expect(container.hasClass(CONTAINER_PAUSED_CLASS)).toBe(false);
+	});
+
+	it("一時停止したまま非表示になり表示に戻っても、is-paused は付いたまま", async () => {
+		const { plugin, layoutReady, handlers } = await loadPlugin({
+			imageEffect: "slow-zoom",
+		});
+		layoutReady();
+		const container = body.children[0]!;
+		plugin.togglePause();
+
+		await hide(handlers);
+		expect(container.hasClass(CONTAINER_PAUSED_CLASS)).toBe(true);
+
+		await show(handlers);
+		expect(container.hasClass(CONTAINER_PAUSED_CLASS)).toBe(true);
 	});
 
 	it("非表示中に一時停止を解除しても、表示に戻るまでタイマーは動かない", async () => {

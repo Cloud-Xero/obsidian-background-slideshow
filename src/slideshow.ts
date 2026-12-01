@@ -13,6 +13,11 @@ import { applyImageEffects, removeImageEffects } from "./image-effects";
 // フェードは各レイヤーの transition で行う
 export const LAYER_VISIBLE_CLASS = "is-visible";
 
+// slow-zoom 効果。画像ごとに img に付け直し、アニメーションを最初から始める
+export const IMAGE_ZOOM_CLASS = "is-zooming";
+// 一時停止・非表示の間コンテナに付け、CSS の拡大アニメーションも止める
+export const CONTAINER_PAUSED_CLASS = "is-paused";
+
 // Picsum に要求する画像の各辺の範囲。サービス側の上限を超えないよう収める
 const PICSUM_MIN_EDGE = 320;
 const PICSUM_MAX_EDGE = 5000;
@@ -199,6 +204,13 @@ export class Slideshow {
 		document.body.prepend(container);
 		this.backgroundContainer = container;
 
+		// slow-zoom: アニメーション時間 = 画像の表示時間 + フェード時間
+		if (this.settings.imageEffect === "slow-zoom") {
+			container.setCssProps({
+				"--background-slideshow-zoom-duration": `${this.settings.duration + this.settings.fadeTime}s`,
+			});
+		}
+
 		this.imageUrls = imageUrls;
 
 		this.layers = [0, 1].map((index) => {
@@ -215,6 +227,11 @@ export class Slideshow {
 
 		applyTransparency(this.settings);
 		applyImageEffects(this.settings);
+
+		// 最初の画像も効果付きで始める
+		const firstImg = this.layers[0]?.querySelector("img");
+		if (firstImg) this.applyZoomClass(firstImg);
+
 		this.activeLayerIndex = 0;
 		this.currentImageIndex = 0;
 		// 一時停止中の再起動なら一時停止を維持し、切り替えタイマーは張らない
@@ -260,6 +277,7 @@ export class Slideshow {
 	togglePause(): void {
 		if (!this.isRunning()) return;
 		this.paused = !this.paused;
+		this.updatePausedClass();
 		if (this.paused) {
 			this.stopTimer();
 			// 読み込み中の画像が一時停止直後に切り替わらないよう、進行中の読み込みを無効にする
@@ -276,6 +294,7 @@ export class Slideshow {
 	setVisible(visible: boolean): void {
 		if (this.visible === visible) return;
 		this.visible = visible;
+		this.updatePausedClass();
 		if (!visible) {
 			this.stopTimer();
 			return;
@@ -291,9 +310,22 @@ export class Slideshow {
 		return this.backgroundContainer !== null;
 	}
 
+	// 手動の一時停止か非表示のどちらかならコンテナに is-paused を付け、
+	// CSS の拡大アニメーションも止める。両方解けたら外す
+	private updatePausedClass(): void {
+		this.backgroundContainer?.toggleClass(
+			CONTAINER_PAUSED_CLASS,
+			this.paused || !this.visible,
+		);
+	}
+
 	private async nextSlide(): Promise<boolean> {
 		const useRandom = this.settings.useRandomImages;
-		if (!useRandom && this.imageUrls.length <= 1) return false;
+		if (!useRandom && this.imageUrls.length <= 1) {
+			// 切り替える画像が無くても、周期ごとに拡大アニメーションをやり直す
+			this.restartActiveImageZoom();
+			return false;
+		}
 
 		if (useRandom) {
 			// 履歴の途中なら履歴内を進み、末尾なら新しい URL を作る
@@ -310,7 +342,10 @@ export class Slideshow {
 
 	private async previousSlide(): Promise<boolean> {
 		const useRandom = this.settings.useRandomImages;
-		if (!useRandom && this.imageUrls.length <= 1) return false;
+		if (!useRandom && this.imageUrls.length <= 1) {
+			this.restartActiveImageZoom();
+			return false;
+		}
 
 		if (useRandom) {
 			// 履歴の先頭ではこれ以上戻れない
@@ -373,8 +408,26 @@ export class Slideshow {
 
 		currentLayer.removeClass(LAYER_VISIBLE_CLASS);
 		nextLayer.addClass(LAYER_VISIBLE_CLASS);
+		this.applyZoomClass(img);
 		this.activeLayerIndex = nextLayerIndex;
 		return true;
+	}
+
+	// 表示中の画像の拡大アニメーションを最初からやり直す。
+	// 画像が1枚だけで切り替えが起きないときに、タイマーの周期から呼ぶ
+	private restartActiveImageZoom(): void {
+		const img = this.layers[this.activeLayerIndex]?.querySelector("img");
+		if (img) this.applyZoomClass(img);
+	}
+
+	// slow-zoom が有効ならクラスを外して付け直し、reflow でアニメーションを
+	// 画像ごとに最初から始める。is-visible には紐付けない。フェードアウト中も
+	// 画像は拡大したままにする必要があるため
+	private applyZoomClass(img: HTMLElement): void {
+		if (this.settings.imageEffect !== "slow-zoom") return;
+		img.removeClass(IMAGE_ZOOM_CLASS);
+		void img.offsetWidth;
+		img.addClass(IMAGE_ZOOM_CLASS);
 	}
 
 	stop(): void {
