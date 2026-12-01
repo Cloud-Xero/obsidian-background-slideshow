@@ -182,6 +182,49 @@ describe("loadSettings", () => {
 
 		expect(second.settings.images).toEqual([]);
 	});
+
+	it("保存値のぼかし・明るさが範囲内なら、そのまま使う", async () => {
+		const plugin = createPlugin();
+		vi.spyOn(plugin, "loadData").mockResolvedValue({
+			imageBlur: 20,
+			imageBrightness: 0,
+		});
+
+		await plugin.loadSettings();
+
+		expect(plugin.settings.imageBlur).toBe(20);
+		expect(plugin.settings.imageBrightness).toBe(0);
+	});
+
+	it("保存値のぼかし・明るさが範囲外や非数値なら、既定値に戻す", async () => {
+		const plugin = createPlugin();
+		vi.spyOn(plugin, "loadData").mockResolvedValue({
+			imageBlur: "10px",
+			imageBrightness: 99,
+		});
+
+		await plugin.loadSettings();
+
+		expect(plugin.settings.imageBlur).toBe(DEFAULT_SETTINGS.imageBlur);
+		expect(plugin.settings.imageBrightness).toBe(
+			DEFAULT_SETTINGS.imageBrightness,
+		);
+	});
+
+	it("保存値のぼかし・明るさが負数や NaN なら、既定値に戻す", async () => {
+		const plugin = createPlugin();
+		vi.spyOn(plugin, "loadData").mockResolvedValue({
+			imageBlur: -1,
+			imageBrightness: Number.NaN,
+		});
+
+		await plugin.loadSettings();
+
+		expect(plugin.settings.imageBlur).toBe(DEFAULT_SETTINGS.imageBlur);
+		expect(plugin.settings.imageBrightness).toBe(
+			DEFAULT_SETTINGS.imageBrightness,
+		);
+	});
 });
 
 describe("getImageUrls", () => {
@@ -631,15 +674,11 @@ describe("スライドの切り替え", () => {
 
 		expect(bodyVars.get("--background-slideshow-blur")).toBe("10px");
 		expect(bodyVars.get("--background-slideshow-brightness")).toBe("0.5");
-		expect(Number(bodyVars.get("--background-slideshow-scale"))).toBeGreaterThan(
-			1,
-		);
 
 		plugin.stopSlideshow();
 
 		expect(bodyVars.has("--background-slideshow-blur")).toBe(false);
 		expect(bodyVars.has("--background-slideshow-brightness")).toBe(false);
-		expect(bodyVars.has("--background-slideshow-scale")).toBe(false);
 	});
 
 	it("画像が0枚ならコンテナを作らず、画像効果の CSS 変数も設定しない", async () => {

@@ -3,6 +3,7 @@ import {
 	type BackgroundSlideshowSettings,
 	DEFAULT_SETTINGS,
 	BackgroundSlideshowSettingTab,
+	normalizeImageEffectSettings,
 } from "./settings";
 import { Slideshow } from "./slideshow";
 import { applyTransparency, isTransparencyActive } from "./transparency";
@@ -56,6 +57,9 @@ export default class BackgroundSlideshowPlugin extends Plugin {
 		const savedData =
 			(await this.loadData()) as Partial<BackgroundSlideshowSettings> | null;
 		this.settings = Object.assign({}, DEFAULT_SETTINGS, savedData);
+
+		// data.json の手編集などで残った範囲外・非数値は読み込み時に既定値へ戻す
+		normalizeImageEffectSettings(this.settings);
 
 		// 既存設定のマイグレーション（旧キー useUnsplashRandom → useRandomImages）
 		if (savedData && "useUnsplashRandom" in savedData) {
