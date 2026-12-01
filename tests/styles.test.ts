@@ -38,7 +38,7 @@ describe("styles.css", () => {
 		}
 	});
 
-	it("背景画像に CSS 変数のぼかし・明るさ・拡大率を適用する", () => {
+	it("背景画像に CSS 変数のぼかし・明るさを適用し、ぼかし分だけ四辺にはみ出させる", () => {
 		const image = rules.find(
 			(r) => r.selector === ".background-slideshow-image",
 		);
@@ -49,8 +49,12 @@ describe("styles.css", () => {
 		expect(image!.body).toMatch(
 			/brightness\(var\(--background-slideshow-brightness,\s*1\)\)/,
 		);
+		// 端の透けを隠す張り出しは画面サイズに依らずぼかし量に比例させる
 		expect(image!.body).toMatch(
-			/transform:\s*scale\(var\(--background-slideshow-scale,\s*1\)\)/,
+			/margin:\s*calc\(-1 \* var\(--background-slideshow-blur,\s*0px\)\)/,
+		);
+		expect(image!.body).toMatch(
+			/width:\s*calc\(100% \+ 2 \* var\(--background-slideshow-blur,\s*0px\)\)/,
 		);
 	});
 });

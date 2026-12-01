@@ -62,6 +62,12 @@ export function appendNewImages(
 
 type SettingKey = keyof BackgroundSlideshowSettings;
 
+const isInRange = (value: unknown, min: number, max: number): boolean =>
+	typeof value === "number" &&
+	Number.isFinite(value) &&
+	value >= min &&
+	value <= max;
+
 const isPositive = (value: number): string | void => {
 	if (Number.isNaN(value) || value <= 0) return "Enter a number greater than 0";
 };
@@ -72,14 +78,25 @@ const isOpacity = (value: number): string | void => {
 };
 
 const isBlur = (value: number): string | void => {
-	if (Number.isNaN(value) || value < 0 || value > 20)
-		return "Enter a number between 0 and 20";
+	if (!isInRange(value, 0, 20)) return "Enter a number between 0 and 20";
 };
 
 const isBrightness = (value: number): string | void => {
-	if (Number.isNaN(value) || value < 0 || value > 2)
-		return "Enter a number between 0 and 2";
+	if (!isInRange(value, 0, 2)) return "Enter a number between 0 and 2";
 };
+
+// data.json の手編集などで範囲外・非数値が保存値に残っているとき既定値へ戻す。
+// 設定画面の validate は入力時にだけ働き、読み込んだ保存値は再検証されない
+export function normalizeImageEffectSettings(
+	settings: BackgroundSlideshowSettings,
+): void {
+	if (!isInRange(settings.imageBlur, 0, 20)) {
+		settings.imageBlur = DEFAULT_SETTINGS.imageBlur;
+	}
+	if (!isInRange(settings.imageBrightness, 0, 2)) {
+		settings.imageBrightness = DEFAULT_SETTINGS.imageBrightness;
+	}
+}
 
 const isUrlPath = (path: string): boolean =>
 	path.startsWith("http://") || path.startsWith("https://");
