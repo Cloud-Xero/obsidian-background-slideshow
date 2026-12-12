@@ -12,7 +12,7 @@ let dir: string;
 const writeJson = (name: string, data: unknown) =>
 	writeFileSync(join(dir, name), JSON.stringify(data, null, "\t"));
 const readJson = (name: string): Record<string, string> =>
-	JSON.parse(readFileSync(join(dir, name), "utf8"));
+	JSON.parse(readFileSync(join(dir, name), "utf8")) as Record<string, string>;
 
 // npm test 経由だと npm_package_version にリポジトリ自身のバージョンが入るため、必ず上書きする
 const run = (version: string) =>
@@ -65,5 +65,47 @@ describe("version-bump.mjs", () => {
 			"1.0.0": "1.13.0",
 			"9.9.9": "1.13.0",
 		});
+	});
+
+	it("manifest.json の minAppVersion が既存のどの値とも異なれば、その値で新バージョンの行を追加する", () => {
+		writeJson("manifest.json", {
+			id: "test-plugin",
+			version: "1.0.0",
+			minAppVersion: "1.14.0",
+		});
+		writeJson("versions.json", { "1.0.0": "1.13.0" });
+
+		run("9.9.9");
+
+		expect(readJson("versions.json")).toEqual({
+			"1.0.0": "1.13.0",
+			"9.9.9": "1.14.0",
+		});
+	});
+
+	it("同じバージョンで2回実行しても versions.json と manifest.json の内容は変わらない", () => {
+		writeJson("versions.json", { "1.0.0": "1.13.0" });
+
+		run("9.9.9");
+		const versionsAfterFirst = readFileSync(join(dir, "versions.json"), "utf8");
+		const manifestAfterFirst = readFileSync(join(dir, "manifest.json"), "utf8");
+		run("9.9.9");
+
+		expect(readFileSync(join(dir, "versions.json"), "utf8")).toBe(versionsAfterFirst);
+		expect(readFileSync(join(dir, "manifest.json"), "utf8")).toBe(manifestAfterFirst);
+		expect(readJson("versions.json")).toEqual({
+			"1.0.0": "1.13.0",
+			"9.9.9": "1.13.0",
+		});
+	});
+
+	it("versions.json をタブインデントの JSON で書き出す", () => {
+		writeJson("versions.json", { "1.0.0": "1.13.0" });
+
+		run("9.9.9");
+
+		expect(readFileSync(join(dir, "versions.json"), "utf8")).toBe(
+			'{\n\t"1.0.0": "1.13.0",\n\t"9.9.9": "1.13.0"\n}',
+		);
 	});
 });
