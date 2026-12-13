@@ -16,7 +16,7 @@ const isImageTheme = (theme: unknown): theme is ImageData["theme"] =>
 	theme === "both" || theme === "light" || theme === "dark";
 
 export default class BackgroundSlideshowPlugin extends Plugin {
-	settings: BackgroundSlideshowSettings;
+	settings!: BackgroundSlideshowSettings;
 
 	private readonly slideshow = new Slideshow(this.app, () => this.settings);
 
